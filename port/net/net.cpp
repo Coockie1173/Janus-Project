@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 
 namespace ge {
@@ -20,6 +21,7 @@ namespace ge {
 //- writes into code are made only for a patch we know, done our own way instead
 //  (client-owned players, owned.cpp, by its write of li r3, 0x58 at 801C50F8, or 0x68 for its
 //  second version with the sprint and falls)
+//- so is the welcome message (a GameText hash that becomes a bare "%s" for the server's popup)
 //- the rest (unknown code, the heap, anywhere else) is left out and logged
 //GE_PATCH_GAME_VERSION=hex takes patches of that game version (the local server's TEST ones),
 //GE_PATCH_FILE=a .bin is applied in place of what the server sent
@@ -44,6 +46,19 @@ const Range kDolData[]{ { 0x80006740, 0x80006800 }, { 0x8053AC80, 0x806F3878 } }
 const uint32_t kOwnedMark = 0x801C50F8, kOwnedMarkWord = 0x38600058, kOwnedMarkWord2 = 0x38600068;
 const Range kOwnedCaves[]{ { 0x801BD470, 0x801BE554 }, { 0x80492340, 0x80494AA8 } }; //the network-debug renderer, then (from v2.2) an unused log family
 const uint32_t kOwnedHooks[]{ 0x801C50F8, 0x801C5150, 0x801BCBA8, 0x801D17B4, 0x801D1C34, 0x801D1FD8, 0x80129AC4, 0x8012AE20, 0x8012AEA8, 0x8012AEB8, 0x8012B9F8, 0x801215D8, 0x8012B004, 0x8012B720 };
+
+//the welcome message: a cave in the .init's zeros at 80006000 and a branch to it from
+//GetTextMsg_MENU_Text's first word (800DDFC0). for the hash 43001331 the cave answers with its own
+//UTF-16BE "%s" (at 80006020: the text, the hash, flags 0, 1) so the server's text is the whole
+//popup, any other hash goes on to the game's. here the cave's words are poked (the text is read
+//from there) and TextMsg (input/prompts.cpp) answers in its place
+const uint32_t kWelcomeHook = 0x800DDFC0, kWelcomeHookWord = 0x4BF28040; //b 0x80006000
+const uint32_t kWelcomeCave = 0x80006000, kWelcomeTemplate = 0x80006020, kWelcomeHash = 0x43001331;
+const uint32_t kWelcomeCaveWords[]{ 0x7D6802A6, 0x2C040000, 0x41820040, 0x3C004300, 0x60001331, 0x7C030000, 0x40820030, 0x4800000D,
+	0x00250073, 0x00000000, 0x7CA802A6, 0x90A40000, 0x90640004, 0x38000000, 0x90040008, 0x38600001, 0x7D6803A6, 0x4E800020,
+	0x9421FFF0, 0x480D7F78 };
+const uint32_t kWelcomeCaveEnd = kWelcomeCave + sizeof kWelcomeCaveWords;
+std::atomic<bool> g_welcome{ false };
 
 bool In(uint32_t at, const Range& r) { return at >= r.from && at < r.to; }
 
@@ -96,6 +111,7 @@ void ApplyPatch(PPCContext& c)
 	{
 		rt_log("goldeneye: the server's live patch is for game version %08X, not %08X: left out (as a console does)", game, expected);
 		owned_from_patch(0);
+		g_welcome = false;
 		return;
 	}
 	const uint32_t pokes = std::min(ld32(kPatchCopy + kPatchPokes), (kPatchSize - kPatchPokeData) / 8);
@@ -107,6 +123,16 @@ void ApplyPatch(PPCContext& c)
 			if (word == kOwnedMarkWord) owned = 1;
 			else if (word == kOwnedMarkWord2) owned = 2;
 		}
+	//the welcome message: its branch and every word of its cave as we know them
+	bool welcomeHook = false;
+	uint32_t welcomeWords = 0;
+	for (uint32_t i = 0; i < pokes; ++i)
+	{
+		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		if (at == kWelcomeHook && word == kWelcomeHookWord) welcomeHook = true;
+		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
+	}
+	const bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
 	static const bool log = std::getenv("GE_NETLOG") != nullptr;
 	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
@@ -116,6 +142,8 @@ void ApplyPatch(PPCContext& c)
 		if (at & 3) { ++elsewhere; what = "left out (not aligned)"; }
 		else if (InAny(at, kDolData)) { st32(at, word); ++made; what = "made"; }
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
+		else if (welcome && at == kWelcomeHook) { ++ours; what = "welcome message, done here"; }
+		else if (welcome && at >= kWelcomeCave && at < kWelcomeCaveEnd) { st32(at, word); ++ours; what = "welcome message's cave, made"; }
 		else if (InAny(at, kDolCode)) { ++code; what = "left out (code)"; }
 		else { ++elsewhere; what = "left out (not the dol's)"; }
 		if (log || (what[0] == 'l' && logged < kMaxPokesLogged))
@@ -125,11 +153,18 @@ void ApplyPatch(PPCContext& c)
 		}
 	}
 	owned_from_patch(owned);
-	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s, %u into code and %u elsewhere left out",
-		version, game, pokes, made, ours, ours ? " (client-owned players)" : "", code, elsewhere);
+	if (welcome != g_welcome) rt_log("goldeneye: the server's welcome message %s (the live patch)", welcome ? "on" : "off");
+	g_welcome = welcome;
+	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s, %u into code and %u elsewhere left out",
+		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", welcome ? " (welcome message)" : "", code, elsewhere);
 }
 
 } //namespace
+
+uint32_t net_text(uint32_t hash)
+{
+	return g_welcome && hash == kWelcomeHash ? kWelcomeTemplate : 0;
+}
 
 //a player's state goes out in parts (fn_801266A0 gathers them, fn_80126FC0 writes, fn_80128300
 //reads, fn_80127A20 puts them into the controller). the pitch is one: bdBitBuffer's ranged
