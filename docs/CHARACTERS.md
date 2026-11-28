@@ -12,8 +12,9 @@ eurochef-cli ge skin mine.gltf --base sk_jaws_jaws.edb -o modpacks/NAME/characte
     --arms sk_arms_jaws.edb                                           # and mine_arms.edb, hash 0x010AF001
 ```
 
-`--arms` makes the first person arms from the same scene: the body's triangles from the collar to
-the wrists moved onto the arms file's skeleton (48 bones, the fingers too), with the arms file's
+`--arms` makes the first person arms from the same scene: the body's triangles from the upper arms
+to the wrists (not the collars: an arms file's arm ends at the shoulder, and a body's shoulder sits
+beside the eye, in the view) moved onto the arms file's skeleton (48 bones, the fingers too), with the arms file's
 own hands. An arms file's hands are made flat, the fingers straight out, for its finger bones to
 close them round the gun; a body's hang relaxed and would sit bent behind the gun.
 `--arms-own-hands` takes the scene's hands anyway (model them as the arms file's are), each
