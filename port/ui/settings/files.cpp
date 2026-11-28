@@ -2,6 +2,7 @@
 //runtime's key file, only its [Classic Controller] lines
 
 #include "ui/settings/menu.h"
+#include "tas/tas.h"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -51,7 +52,28 @@ NextStart& next_start() {
 }
 
 //the launcher's file, LAUNCH_NAME="value" lines. other lines are kept
+//in TAS mode (lib_steering) a movie's settings and the ones changed while it's made are the run's,
+//not the player's: only the keys chosen in the menu are written then
+void write_launch_values(const std::vector<std::pair<std::string, std::string>>& values) {
+    auto lines = read_lines(GE_SETTINGS_FILE);
+    if (lines.empty()) lines.push_back("# written by the launcher, read when the game is started");
+    for (auto& [name, value] : values) {
+        std::string line = name + "=\"" + value + "\"";
+        bool found = false;
+        for (auto& l : lines)
+            if (l.compare(0, name.size() + 1, name + "=") == 0) { l = line; found = true; }
+        if (!found) lines.push_back(line);
+    }
+    if (!write_lines(GE_SETTINGS_FILE, lines)) rt_log("goldeneye: settings not saved: cannot write %s", GE_SETTINGS_FILE);
+}
+
 void save_launch_settings() {
+    if (lib_steering()) {
+        std::vector<std::pair<std::string, std::string>> keys;
+        for (const AddedKey& k : g_addedKeys) keys.push_back({k.launch, k.key});
+        write_launch_values(keys);
+        return;
+    }
     char fov_text[16], mouse_text[16], ads_fov_text[16], ads_sens_text[16];
     std::snprintf(fov_text, sizeof fov_text, "%.0f", fov());
     std::snprintf(mouse_text, sizeof mouse_text, "%.2f", mouse_sens());
@@ -112,16 +134,7 @@ void save_launch_settings() {
     values.push_back({"LAUNCH_GXTHREAD", next.gx_thread ? "1" : "0"});
     values.push_back({"LAUNCH_UPDATECHECK", next.update_check ? "1" : "0"});
     if (g_fps_changed) values.push_back({"LAUNCH_FPS", std::to_string(fps_limit())}); //"auto" stays until it's changed
-    auto lines = read_lines(GE_SETTINGS_FILE);
-    if (lines.empty()) lines.push_back("# written by the launcher, read when the game is started");
-    for (auto& [name, value] : values) {
-        std::string line = name + "=\"" + value + "\"";
-        bool found = false;
-        for (auto& l : lines)
-            if (l.compare(0, name.size() + 1, name + "=") == 0) { l = line; found = true; }
-        if (!found) lines.push_back(line);
-    }
-    if (!write_lines(GE_SETTINGS_FILE, lines)) rt_log("goldeneye: settings not saved: cannot write %s", GE_SETTINGS_FILE);
+    write_launch_values(values);
 }
 
 void load_keys() { g_keys.load(video_keys_path()); }
