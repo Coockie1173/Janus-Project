@@ -28,6 +28,12 @@
 //loads with fn_8022A9D0 (two lists, T-posed); split screen's select with fn_8022AB00 (object, the
 //character's hash): its +0x528 list, an idle of cp_bondtp and a gun, which is what's used here. the menu takes all four of +0x904..+0x910 down when its page changes
 //
+//a body needs a skin: ge_player_body_part (80130AB0, from fn_80130CC0) reads the skin's hash at +0
+//without a check. the lobby (01080004) loads none (ge_player_skin leaves 805D1690 empty there), and a
+//joined console that's in the lobby before the host's players are gone still makes the ones the host
+//updates (class 4, fn_801D42C0 > fn_801C4EF0), skin 0 from fn_800B4B90: guest read at 0. no skin goes
+//the way a body that can't be made does, 0
+//
 //GE_ONLINE_CHARACTER=hash picks one (0 the map's), GE_TRACE=1 logs what's sent and given
 #include "ge.h"
 #include "ui/settings/menu.h"
@@ -53,6 +59,7 @@ const uint32_t kInfoId = 0x10; //message 0x24's player id
 const uint32_t kNetGame = 0x805D5460, kCheck = 0x801AD470, kTeamGame = 0x801E77F0;
 const uint32_t kMemberOf = 0x801C13F0, kMemberSlot = 0x50; //(805D5460, a player id) -> its record in the match, the skin slot at +0x50
 const uint32_t kCtrlSkinSlot = 0x1154, kCtrlSkin = 0x6E0;
+const uint32_t kLevel = 0x805D1804;
 const uint32_t kRosterMost = 255;
 const uint32_t kCharacterCount = 0x8, kCharacterRows = 0xC, kCharacterSize = 0x44;
 const uint32_t kMenuPage = 0x214, kMenuModels = 0x904;
@@ -86,7 +93,7 @@ std::array<uint32_t, kPlayerSkins + 1> g_slot_skin{}; //and so each slot
 bool g_any_picked = false; //g_picked has something
 std::vector<uint32_t> g_made; //the controllers given skins this level
 bool g_trace = false;
-PPCFunc orig_info_write = nullptr, orig_info_read = nullptr, orig_match_write = nullptr, orig_match_read = nullptr, orig_skin_give = nullptr;
+PPCFunc orig_info_write = nullptr, orig_info_read = nullptr, orig_match_write = nullptr, orig_match_read = nullptr, orig_skin_give = nullptr, orig_body_part = nullptr;
 PPCFunc check_game = nullptr, team_game = nullptr, member_of = nullptr;
 PPCFunc node_find = nullptr, anim_part = nullptr, has_mode = nullptr, play_mode = nullptr, file_load = nullptr, part_file = nullptr;
 PPCFunc viewer_alloc = nullptr, viewer_make = nullptr, scene_add = nullptr, viewer_show = nullptr, viewer_camera = nullptr, list_remove = nullptr;
@@ -258,6 +265,18 @@ uint32_t SlotOf(const PPCContext& c, uint8_t id)
 	member_of(call);
 	const uint32_t slot = guest_ptr(call.r[3]) ? ld32(call.r[3] + kMemberSlot) : 0;
 	return slot >= 1 && slot <= kPlayerSkins ? slot : 0;
+}
+
+//(controller, skin row, first person, file, ...) -> 0 when the body part isn't made
+void BodyPart(PPCContext& c)
+{
+	if (c.r[4])
+	{
+		orig_body_part(c);
+		return;
+	}
+	rt_log("goldeneye: a player %08X with no skin (level %08X), its body isn't made", c.r[3], ld32(kLevel));
+	c.r[3] = 0;
 }
 
 //(controller, its skin slot at +0x1154 set) a player is made and gets 805D1690[slot - 1]: its
@@ -540,6 +559,8 @@ void install_character()
 	orig_skin_give = ppc_hook("ge_player_skin_give", SkinGive);
 	if (!orig_info_write || !orig_info_read || !orig_match_write || !orig_match_read || !orig_skin_give)
 		rt_die("goldeneye: the online characters' functions are not hooked in this build");
+	orig_body_part = ppc_hook("ge_player_body_part", BodyPart);
+	if (!orig_body_part) rt_log("goldeneye: ge_player_body_part isn't hooked, a player made in the lobby crashes");
 }
 
 } //namespace ge
