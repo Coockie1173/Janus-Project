@@ -183,7 +183,7 @@ void BuildSettings()
 	AddToggle(kControls, "mouse_invert", "Invert Mouse", "On: pushing the mouse forward looks down.", mouse_invert, set_mouse_invert);
 	AddChoice(kControls, "mouse_mode", "Mouse Look", "Auto turns the view itself, and uses the right stick in a network game someone else hosts.",
 		{"Auto", "Direct", "Stick"}, mouse_mode, [](int m) { set_mouse_mode(m); g_dirty = true; });
-	AddToggle(kControls, "motion_controls", "Motion Controls", "On: the game plays as with the Wii Remote and Nunchuk. The cursor stays in the window and the reticle follows it, the view turns near the edges. Off: the mouse turns the view. F8 switches in play (F1 > Hotkeys).",
+	AddToggle(kControls, "motion_controls", "Motion Controls", "On: the game plays as with the Wii Remote and Nunchuk. The cursor stays in the window and the reticle follows it, the view turns near the edges. Off: the mouse turns the view. A hotkey can switch it in play (Hotkeys).",
 		motion_controls, [](bool on) { set_motion_controls(on); g_dirty = true; });
 	AddChoice(kControls, "input", "Player 1 Input", "What plays as the first controller: keyboard, mouse and gamepad together, or only one.",
 		{"Keyboard + Gamepad", "Gamepad", "Keyboard"},

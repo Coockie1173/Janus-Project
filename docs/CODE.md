@@ -748,7 +748,7 @@ press that holds a slider from being a select.
 
 ### `input/motion.cpp`
 
-Motion controls (F1 > Controls > Motion Controls, F8, `GE_MOTION=1`, `LAUNCH_MOTION`): the game
+Motion controls (F1 > Controls > Motion Controls, a hotkey on the Hotkeys page, `GE_MOTION=1`, `LAUNCH_MOTION`): the game
 plays as with the Wii Remote and Nunchuk. The game reads `dev_type` each frame (fn_80299B40 after
 `KPADRead`) and folds the Remote's or the Classic's buttons into one mask, so it can switch from one
 read to the next. `motion_frame` puts channel 1's Remote on the Nunchuk (wiikit's `wpad_set_remote`,
