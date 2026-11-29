@@ -50,6 +50,11 @@ void set_motion_controls(bool on);
 //lean.cpp
 void install_lean();
 void lean_buttons(int chan, const ClassicState& s); //Extra 7 and 8 tilt the remote, in the classic's filter
+//a modded network game: the lean goes behind the command, its +0x28 is the mouse's pitch there
+void lean_command_fill(uint32_t cmd); //after the game's fill, before the turn goes in
+void lean_command_write(PPCContext& c, uint32_t cmd, uint32_t stream);
+void lean_command_read(PPCContext& c, uint32_t cmd, uint32_t stream);
+float lean_of_command(uint32_t cmd); //for the controller's +0x528 after ge_input_copy
 
 //prompts.cpp
 std::string game_text(const PPCContext& c, uint32_t hash); //one of the game's texts, empty when it has none

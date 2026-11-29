@@ -8,9 +8,17 @@
 //fn_800F86B0 leans by while aimed. wiikit's wpad_set_roll turns both accelerometers' gravity
 //with a classic (+0x136, fn_8029B600) the game doesn't lean at all, there's no nunchuk, so while a
 //key is held the call reads the remote's axes as if no classic were there
+//
+//in a modded network game (net_turns) the command's +0x28 carries the mouse's pitch turn instead
+//(look.cpp), so the game's lean goes behind the game's part of the command (after the jump key,
+//bunnyhop.cpp): a bit, and when it's set the angle in steps of 0.002 within 0.5. the host puts it
+//in the controller's +0x528 after ge_input_copy, as the game would have
 #include "input/mouse.h"
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
+#include <unordered_map>
 
 namespace ge
 {
@@ -25,6 +33,10 @@ PPCFunc orig_lean_angle = nullptr;
 bool g_trace = false;
 const uint32_t kInPad = 0x88, kInClassic = 0x136; //the input object's
 const uint32_t kProfileRemoteLean = 0x805DE7F8, kProfileSize = 0x590;
+const uint32_t kCmdLean = 0x28, kCtrlLean = 0x528;
+const float kLeanMost = 0.5f, kLeanStep = 0.002f;
+const uint32_t kLeanSteps = 500, kLeanNone = 250;
+std::unordered_map<uint32_t, float> g_cmd_lean; //a command's lean, from the game's fill or the stream
 
 float Roll(int chan)
 {
@@ -57,6 +69,38 @@ void lean_buttons(int chan, const ClassicState& s)
 	const bool left = s.extra & kExtraLeanLeft, right = s.extra & kExtraLeanRight;
 	const int lean = left == right ? 0 : left ? -1 : 1;
 	if (g_lean[chan].exchange(lean) != lean && g_trace) rt_log("goldeneye: lean %s (channel %d)", lean < 0 ? "left" : lean > 0 ? "right" : "off", chan + 1);
+}
+
+void lean_command_fill(uint32_t cmd)
+{
+	if (!net_turns() || !guest_ptr(cmd)) return;
+	const float lean = ldf(cmd + kCmdLean);
+	g_cmd_lean[cmd] = std::isfinite(lean) ? std::clamp(lean, -kLeanMost, kLeanMost) : 0.0f;
+}
+
+void lean_command_write(PPCContext& c, uint32_t cmd, uint32_t stream)
+{
+	const auto it = g_cmd_lean.find(cmd);
+	const float lean = it == g_cmd_lean.end() ? 0.0f : it->second;
+	const uint32_t steps = (uint32_t)std::lround((lean + kLeanMost) / kLeanStep);
+	net_write_number(c, stream, steps != kLeanNone ? 1 : 0, 1);
+	if (steps != kLeanNone) net_write_number(c, stream, steps, kLeanSteps);
+}
+
+void lean_command_read(PPCContext& c, uint32_t cmd, uint32_t stream)
+{
+	const bool leans = net_read_number(c, stream, 1, 0) != 0;
+	const uint32_t steps = leans ? net_read_number(c, stream, kLeanSteps, kLeanNone) : kLeanNone;
+	const float lean = (float)((int)steps - (int)kLeanNone) * kLeanStep; //0 stays 0
+	if (guest_ptr(cmd)) g_cmd_lean[cmd] = lean;
+	static int said = 0;
+	if (g_trace && leans && said < 8) rt_log("goldeneye: lean %.3f behind command %08X (%d)", lean, cmd, ++said);
+}
+
+float lean_of_command(uint32_t cmd)
+{
+	const auto it = g_cmd_lean.find(cmd);
+	return it == g_cmd_lean.end() ? 0.0f : it->second;
 }
 
 void install_lean()

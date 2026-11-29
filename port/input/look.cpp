@@ -160,8 +160,8 @@ void mouse_look(uint32_t ctrl, uint32_t player) {
 //+0x2C, the player's own yaw (-pi to pi in steps of 0.0001), which the host only uses as the
 //  heading the move stick is turned by (the controller's +0x52C). every machine has the
 //  player's yaw itself, so +0x52C gets that after the copy
-//+0x28, within 0.5 in the same steps (the controller's +0x528, sent on to the others and never
-//  read by the game's own play code): a pad's axis 0x13 while aiming, nothing on a classic
+//+0x28, within 0.5 in the same steps (the controller's +0x528): the lean while aiming, the
+//  remote tilted (ge_lean_angle). here it goes behind the command instead (input/lean.cpp)
 //there the two are the frame's turn in radians, across and up and down: net_command_look
 //puts them in after the game's own fill (ge_command_fill), and after ge_input_copy the pitch is turned right
 //there and the yaw kept for ge_look_apply, which turns the player by it through its own rate
@@ -250,6 +250,7 @@ void command_fill(PPCContext& c) {
         seen_cmd[0] = ld32(cmd + 0x34); seen_cmd[1] = ld32(cmd + 0x38);
         rt_log("cmd: frame %u buttons %08X %08X, zl %d", now, seen_cmd[0], seen_cmd[1], (int)g_final_zl);
     }
+    lean_command_fill(cmd);
     net_command_look(cmd, now != frame);
     bunnyhop_command(cmd);
     owned_command_fill(input, cmd);
@@ -271,7 +272,7 @@ void input_copy(PPCContext& c) {
     uint32_t player = ld32(ctrl + 4);
     if (std::isfinite(yaw)) yaw = turn_steps(yaw, kCmdYawMin, kYawZero) * kTurnStep;
     if (std::isfinite(pitch) && pitch != 0) pitch = turn_steps(pitch, kCmdLeanMin, kLeanZero) * kTurnStep;
-    stf(ctrl + kCtrlLean, 0.0f);
+    stf(ctrl + kCtrlLean, lean_of_command(cmd)); //+0x28 was the pitch, the lean came behind the command
     if (guest_ptr(player)) stf(ctrl + kCtrlHeading, ldf(player + 0xDC));
     if (is_tank(ctrl) || !std::isfinite(yaw) || !std::isfinite(pitch)) return;
     turn_of(ctrl) = std::clamp(yaw, -kMaxYawTurn, kMaxYawTurn);

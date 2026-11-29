@@ -782,7 +782,9 @@ void CommandWrite(PPCContext& c)
 	orig_command_write(c);
 	scope_command_restore(cmd, hidden);
 	owned_command_write(c, cmd, stream);
-	if (modded_lobby()) net_write_number(c, stream, guest_ptr(cmd) && (ld32(cmd + kCmdExtra) & kCmdJump) ? 1 : 0, 1);
+	if (!modded_lobby()) return;
+	net_write_number(c, stream, guest_ptr(cmd) && (ld32(cmd + kCmdExtra) & kCmdJump) ? 1 : 0, 1);
+	lean_command_write(c, cmd, stream);
 }
 
 void CommandRead(PPCContext& c)
@@ -793,6 +795,7 @@ void CommandRead(PPCContext& c)
 	if (!modded_lobby()) return;
 	const uint32_t jump{ net_read_number(c, stream, 1, 0) };
 	if (guest_ptr(cmd)) st32(cmd + kCmdExtra, (ld32(cmd + kCmdExtra) & ~kCmdJump) | kCmdOurs | (jump ? kCmdJump : 0));
+	lean_command_read(c, cmd, stream);
 }
 
 //on the floor without the key, half-life's ground move from the speed we had, its own of last frame

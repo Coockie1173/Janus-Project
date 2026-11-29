@@ -781,7 +781,10 @@ Classic's filter, after TASLib) keeps each channel's two keys, wiikit's `wpad_se
 accelerometers' gravity by 0.8 rad (+ leans right). With a Classic the game doesn't lean at all
 (the input object's +0x136, fn_8029B600), so while a key is held `LeanAngle` calls the original
 with +0x136 clear and the Remote's axes picked. In a modded network game (`net_turns`) the
-command's +0x28 carries the mouse's pitch turn instead (look.cpp), so there is no lean there.
+command's +0x28 carries the mouse's pitch turn instead (look.cpp), so `lean_command_fill` keeps the
+game's lean before the turn goes in, and it goes behind the command after the jump key
+(bunnyhop.cpp's `CommandWrite`/`CommandRead`): a bit, then the angle in steps of 0.002 within 0.5.
+`input_copy` puts it in the controller's +0x528 where the pitch was. Port protocol 7.
 
 ### `input/pointer.cpp`
 

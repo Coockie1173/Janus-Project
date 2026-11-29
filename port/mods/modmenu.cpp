@@ -479,8 +479,9 @@ const uint32_t kModdedVersions = 0x40000000; //where the numbers made here are, 
 //2 a pool for every gamemode, 3 a command's yaw and lean are the mouse's turn (input/look.cpp),
 //4 a player's state has its ping behind it (net.cpp), 5 a command has the jump key behind it and a
 //player's state the host's bunnyhopping (bunnyhop.cpp), 6 a player's info, the match's settings and a
-//player's state have the online characters behind them (net/character.cpp)
-const uint8_t kPortProtocol = 6;
+//player's state have the online characters behind them (net/character.cpp), 7 a command has the
+//lean behind the jump key (input/lean.cpp)
+const uint8_t kPortProtocol = 7;
 
 uint32_t FileSum(const std::string& path)
 {
