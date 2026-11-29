@@ -240,7 +240,8 @@ void classic_filter(int chan, ClassicState& s) {
     s.buttons &= ~kClHome;
     if (chan != 0) {
         tas_input(chan, s);
-        return tas_buttons(chan, s);
+        tas_buttons(chan, s);
+        return lean_buttons(chan, s);
     }
     s.buttons |= settings_buttons();
     mouse_stick(s);
@@ -257,6 +258,7 @@ void classic_filter(int chan, ClassicState& s) {
     tank_buttons(s);
     skip_buttons(s);
     tas_buttons(chan, s);
+    lean_buttons(chan, s);
     g_final_zl = (s.buttons & kClZL) != 0;
 }
 

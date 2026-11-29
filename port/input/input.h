@@ -47,6 +47,10 @@ void motion_frame(); //once a frame
 bool motion_controls(); //the remote and nunchuk, the mouse points
 void set_motion_controls(bool on);
 
+//lean.cpp
+void install_lean();
+void lean_buttons(int chan, const ClassicState& s); //Extra 7 and 8 tilt the remote, in the classic's filter
+
 //prompts.cpp
 std::string game_text(const PPCContext& c, uint32_t hash); //one of the game's texts, empty when it has none
 void install_prompts();

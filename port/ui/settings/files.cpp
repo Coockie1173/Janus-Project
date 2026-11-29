@@ -231,6 +231,24 @@ void AddWeaponBindings()
 	rt_log("goldeneye: the weapon slots are on 1, 2 and 3 now (Extra 3 to 5 in %s)", video_keys_path().c_str());
 }
 
+//a key file from before leaning had keys: Z and C lean left and right (Extra 7 and 8), when
+//nothing has either of them, otherwise the two wait for keys on Key Bindings
+void AddLeanBinding()
+{
+	static bool done = false;
+	if (done || video_keys_path().empty()) return;
+	done = true;
+	if (g_keys.lines.empty() || g_keys.find("Extra 7") >= 0) return;
+	bool taken = false;
+	for (auto& a : kActions)
+		for (auto& k : g_keys.keys(a.name))
+			if (!SDL_strcasecmp(k.c_str(), "Z") || !SDL_strcasecmp(k.c_str(), "C")) taken = true;
+	g_keys.set("Extra 7", taken ? "" : "Z");
+	g_keys.set("Extra 8", taken ? "" : "C");
+	save_keys();
+	rt_log("goldeneye: leaning is on %s (Extra 7 and 8 in %s)", taken ? "no keys" : "Z and C", video_keys_path().c_str());
+}
+
 //a key file from before melee was on F: F goes from the smartphone to the melee attack, and the
 //smartphone gets Q when nothing has it. once: the comment it leaves says it's done
 void AddMeleeBinding()

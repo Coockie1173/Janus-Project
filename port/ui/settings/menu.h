@@ -114,6 +114,7 @@ void bind(const std::string& key);
 void add_sprint_binding();
 void AddWeaponBindings();
 void AddJumpBinding();
+void AddLeanBinding(); //once: Z and C to leaning, when they're free
 void AddMeleeBinding(); //once: F from the smartphone to the melee attack
 
 //the pages
@@ -123,6 +124,7 @@ inline const Action kActions[] = {
     {"Fire", "ZR"}, {"Aim", "ZL"}, {"Melee Attack", "L"}, {"Throw Grenade (doubles as R button)", "R"}, {"Reload", "Y"},
     {"Crouch", "A"}, {"Action", "B"}, {"Sprint", "Extra 1"}, {"Cycle Grenades", "X"}, {"Next Weapon", "Right"},
     {"Previous Weapon", "Left"}, {"Weapon 1", "Extra 3"}, {"Weapon 2", "Extra 4"}, {"Weapon 3", "Extra 5"},
+    {"Lean Left (aiming)", "Extra 7"}, {"Lean Right (aiming)", "Extra 8"},
     {"Firing Mode", "Up"}, {"Smartphone", "Down"}, {"Night Vision / Scores", "Minus"},
     {"Pause", "Plus"}, {"Move Forward", "Left Stick Up"}, {"Move Back", "Left Stick Down"},
     {"Move Left", "Left Stick Left"}, {"Move Right", "Left Stick Right"}, {"Jump", "Extra 6", true}};

@@ -361,7 +361,8 @@ buttons, `7C10xxxx` action names, `7Bxxxxxx` cutscene input kinds, `43xxxxxx` te
 | `0x0040` | b | | |
 
 `ClassicState::extra` is the port's own: bit 0 "Extra 1" the sprint key, bits 2..4 "Extra 3"
-to "Extra 5" the weapon slots.
+to "Extra 5" the weapon slots, bit 5 "Extra 6" the jump, bits 6 and 7 "Extra 7" and "Extra 8"
+leaning left and right.
 
 ## 3. The game's functions
 
@@ -768,6 +769,20 @@ the cursor in the middle of the picture (`video_center_mouse`). The prompts stay
 prompts.cpp runs `ge_prompt_buttons` (801CF680) with the input object's `+0x136` set to the
 Classic's, and takes the Remote's A and B characters in the menus' tags as A and B.
 
+### `input/lean.cpp`
+
+Leaning while aiming down the sight, which the Wii does with the Remote tilted: two keys (Extra 7
+and 8, Z and C by default) tilt it. `ge_lean_angle` (801CA110, from `ge_command_fill`) takes, while
+aim is held (+0xD00), atan2(x, −y) of the input manager's axes 0x13/0x14 (the Nunchuk's acc), or
+0x10/0x11 (the Remote's) when the profile's byte 805DE7F8 is set; fn_80299B40 copies both out of
+`KPADRead` into the pad's record (+0x2CC, +0x2C0). The game clamps it to 0.262 rad; it reaches the
+command's +0x28 and the controller's +0x528, which fn_800F86B0 leans by. `lean_buttons` (in the
+Classic's filter, after TASLib) keeps each channel's two keys, wiikit's `wpad_set_roll` turns both
+accelerometers' gravity by 0.8 rad (+ leans right). With a Classic the game doesn't lean at all
+(the input object's +0x136, fn_8029B600), so while a key is held `LeanAngle` calls the original
+with +0x136 clear and the Remote's axes picked. In a modded network game (`net_turns`) the
+command's +0x28 carries the mouse's pitch turn instead (look.cpp), so there is no lean there.
+
 ### `input/pointer.cpp`
 
 The mouse's cursor picks the menus' items. The menus have a pointer of their own
@@ -991,9 +1006,10 @@ Everything the pages change is one list of `Setting` (`hotkeys.h`: id, label, hi
 
 Key bindings (`kActions`): Fire ZR, Aim ZL, Melee L, Throw Grenade R, Reload Y, Crouch A,
 Action B, Sprint Extra 1, Cycle Grenades X, Next/Previous Weapon Right/Left, Weapon 1..3
-Extra 3..5, Firing Mode Up, Smartphone Down, Night Vision / Scores Minus, Pause Plus, and the
+Extra 3..5, Lean Left/Right Extra 7/8, Firing Mode Up, Smartphone Down, Night Vision / Scores Minus, Pause Plus, and the
 four Left Stick directions. `KeyFile` rewrites only the `[Classic Controller]` lines it
-changed. `add_sprint_binding` and `AddWeaponBindings` migrate an older key file.
+changed. `add_sprint_binding`, `AddWeaponBindings`, `AddJumpBinding` and `AddLeanBinding` (Z and
+C, when both are free) migrate an older key file.
 
 Other parts: `save_launch_settings` (the launcher's `LAUNCH_*` lines), `build_pages`,
 `BuildHotkeyPages` / `RefreshHotkeyPages`, `bind`, `open`/`back`/`move`/`adjust`/`select`,

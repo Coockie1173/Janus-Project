@@ -192,3 +192,4 @@ ge_player_body_part    # a player's body made from its skin: none without one (a
 ge_character_sheet_load # the character sheet filled: the custom characters' rows get their base's (port/mods/characters.cpp)
 ge_character_insert    # a character row in: the custom characters' go in first
 ge_skin_insert         # a skin row in: the custom characters' go in first, once
+ge_lean_angle          # the lean while aiming: the lean keys tilt the Remote with a Classic too (port/input/lean.cpp)

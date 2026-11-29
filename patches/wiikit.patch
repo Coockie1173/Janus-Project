@@ -6056,7 +6056,7 @@ index 99351d5..52dfaae 100644
  static inline void ps_set(PPCContext& c, int d, double a, double b) { c.f[d] = rs(a); c.ps1[d] = rs(b); }
 +static inline void ps_put(PPCContext& c, int d, double a, double b) { c.f[d] = a; c.ps1[d] = b; }
 diff --git a/runtime/rt.h b/runtime/rt.h
-index 75fec5e..e096f63 100644
+index 75fec5e..4839c02 100644
 --- a/runtime/rt.h
 +++ b/runtime/rt.h
 @@ -4,8 +4,12 @@
@@ -6179,7 +6179,7 @@ index 75fec5e..e096f63 100644
  void hw_run_locked(const std::function<void()>& fn);   // run fn holding the hardware lock
  
  // ---- the hardware (hw.cpp) -----------------------------------------------------------
-@@ -104,8 +182,23 @@ void wpad_set_classic(bool on);
+@@ -104,8 +182,29 @@ void wpad_set_classic(bool on);
  void wpad_set_nunchuk(bool on);
  void wpad_set_classic_filter(WpadClassicFilter f);
  void wpad_filter_classic(int chan, ClassicState& s);  // the port's filter, if it has one
@@ -6191,6 +6191,12 @@ index 75fec5e..e096f63 100644
 +void wpad_set_remote(bool on);
 +bool wpad_remote();
 +void wpad_set_remote_filter(WpadRemoteFilter f);
++// The Remote on a channel turned about its length, radians, + to the right (a
++// game leans right: KPAD's acc.x goes negative), and the Nunchuk with it: KPAD's acc and the
++// Nunchuk's have gravity across them that much. Read whatever it holds, a
++// Classic too (its Remote still has the accelerometer).
++using WpadRoll = float (*)(int chan);
++void wpad_set_roll(WpadRoll f);
 +// Which channels hold a controller, instead of the host's pads (the same every run).
 +void wpad_set_presence(bool (*fn)(uint32_t chan));
  
@@ -6203,7 +6209,7 @@ index 75fec5e..e096f63 100644
  void ax_command_list(uint32_t addr);               // the AX micro-code: mix one frame
  uint8_t aram_read(uint32_t addr);                  // the GameCube's ARAM (hw.cpp), where its AX reads samples
  bool ax_load_coefs(const char* dir);               // dsp_coef.bin: the polyphase resampler's table
-@@ -113,6 +206,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
+@@ -113,6 +212,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
  // A block the AI DMA starts playing: frames of big-endian 16-bit stereo,
  // right then left, as the Wii's AI reads them.
  void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate);
@@ -6215,7 +6221,7 @@ index 75fec5e..e096f63 100644
  
  // ---- SYSCONF (sysconf.cpp) -----------------------------------------------------------
  // Writes the NAND's /shared2/sys/SYSCONF if it has none, sets what the
-@@ -123,6 +221,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
+@@ -123,6 +227,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
  
  // ---- IOS (ios.cpp) ------------------------------------------------------------------
  void ios_init(const char* disc_root, const char* nand_root);
@@ -6229,7 +6235,7 @@ index 75fec5e..e096f63 100644
  void ios_ipc_write(uint32_t reg, uint32_t v);      // 0xCD000000-0xCD00000C
  uint32_t ios_ipc_read(uint32_t reg);
  void ios_irq_flag_clear(uint32_t v);               // 0xCD000030
-@@ -131,3 +236,69 @@ uint32_t ios_irq_flags();
+@@ -131,3 +242,69 @@ uint32_t ios_irq_flags();
  uint32_t ios_irq_mask();
  std::chrono::steady_clock::time_point ios_tick();  // replies now due delivered; when the next is
  void hw_cpu_idle();                               // the processor idles: IOS replies are due at once
@@ -9156,7 +9162,7 @@ index 250d419..5cb1261 100644
      if (vo.keys.empty()) vo.keys = root + "/../keys.txt";
      vo.shader_cache = root + "/../shadercache";
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
-index 7e95621..17500ac 100644
+index 7e95621..4882e1c 100644
 --- a/runtime/wpad.cpp
 +++ b/runtime/wpad.cpp
 @@ -18,6 +18,11 @@
@@ -9171,17 +9177,18 @@ index 7e95621..17500ac 100644
  // A game that plays with the Classic Controller (wpad_set_classic) finds one
  // on each channel that has a Classic from video.cpp (video_classic: channel 0
  // the keyboard and the first pad, the others the pads plugged in), in the
-@@ -51,7 +56,9 @@ constexpr uint8_t WPAD_FMT_CORE_ACC_DPD = 2, WPAD_FMT_FREESTYLE_ACC_DPD = 5, WPA
+@@ -51,7 +56,10 @@ constexpr uint8_t WPAD_FMT_CORE_ACC_DPD = 2, WPAD_FMT_FREESTYLE_ACC_DPD = 5, WPA
  uint32_t kpad_status_size = 0xF0;                   // the SDK's KPADStatus: 0xF0 in later SDKs, 0x84 in 2006-07's
  bool classic_game = false;
  bool nunchuk_game = false;                          // a Nunchuk on channel 0's Remote
 +bool remote_chan0 = false;                          // wpad_set_remote: channel 0 the Remote and Nunchuk, Classic or not
  WpadClassicFilter classic_filter = nullptr;
 +WpadRemoteFilter remote_filter = nullptr;
++WpadRoll roll_of = nullptr;                         // wpad_set_roll: the Remote's roll on a channel
  bool motor_enabled = true;                          // SYSCONF's BT.MOT: rumble on, as a console ships
  
  void ret(PPCContext& c, uint32_t v) { c.r[3] = v; }
-@@ -62,14 +69,28 @@ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u);
+@@ -62,14 +70,28 @@ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u);
  // wherever video.cpp has a Classic Controller.
  // What a present channel's Remote holds.
  uint32_t device(uint32_t chan) {
@@ -9210,7 +9217,7 @@ index 7e95621..17500ac 100644
      if (!classic_game) return chan == 0;
      return video_classic((int)chan).connected;
  }
-@@ -79,6 +100,7 @@ struct Channel {
+@@ -79,6 +101,7 @@ struct Channel {
      uint32_t kpad_connect_cb = 0, wpad_connect_cb = 0, extension_cb = 0;
      uint64_t since = 0;                              // the time base when a connect callback was registered
      bool told = false, told_present = false;         // what the game was last told
@@ -9218,7 +9225,7 @@ index 7e95621..17500ac 100644
  };
  Channel chans[4];
  constexpr uint64_t kSettle = 243000000 / 4 / 5;      // 0.2 s of the time base
-@@ -107,17 +129,26 @@ void deliver(const PPCContext& c) {
+@@ -107,17 +130,26 @@ void deliver(const PPCContext& c) {
      delivering = true;
      for (int i = 0; i < ndone; ++i) call(c, done[i].cb, done[i].chan, (uint32_t)done[i].result);
      ndone = 0;
@@ -9247,7 +9254,7 @@ index 7e95621..17500ac 100644
          int32_t reason = here ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER;
          rt_log("wpad: channel %u %s", i + 1, !here ? "disconnected" : device(i) == WPAD_DEV_CLASSIC ? "connected, a Classic Controller attached"
                                                : device(i) == WPAD_DEV_FREESTYLE ? "connected, a Nunchuk attached" : "connected");
-@@ -151,7 +182,7 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
+@@ -151,7 +183,7 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
      ret(c, here ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);
  }
  
@@ -9256,7 +9263,7 @@ index 7e95621..17500ac 100644
  Prev prev[4];
  
  // KPADRead(chan, KPADStatus* samples, len): one sample, newest first.
-@@ -163,7 +194,7 @@ void hle_KPADRead(PPCContext& c) {
+@@ -163,13 +195,15 @@ void hle_KPADRead(PPCContext& c) {
      Prev& pv = prev[chan];
      // the Remote: the host's on channel 0; one that holds a Classic
      // Controller points nowhere and has no button pressed
@@ -9265,7 +9272,15 @@ index 7e95621..17500ac 100644
      for (uint32_t i = 0; i < kpad_status_size; i += 4) st32(s + i, 0);
      st32(s + 0x00, p.buttons);                        // hold
      st32(s + 0x04, p.buttons & ~pv.hold);             // trig
-@@ -197,13 +228,16 @@ void hle_KPADRead(PPCContext& c) {
+     st32(s + 0x08, pv.hold & ~p.buttons);             // release
+     pv.hold = p.buttons;
+     float acc[3] = {0, -1, 0};                        // gravity, the Remote level
++    float roll = roll_of ? roll_of((int)chan) : 0.0f; // turned about its length: gravity goes across
++    if (roll != 0) { acc[0] = -std::sin(roll); acc[1] = -std::cos(roll); }
+     if (p.tilt) { acc[1] = 0; acc[2] = (float)p.tilt; p.pointer = false; }   // raised: along its length
+     if (p.shake) acc[0] = (pv.swing = !pv.swing) ? 2.0f : -2.0f;
+     float d2 = 0, a2 = 0;
+@@ -197,13 +231,17 @@ void hle_KPADRead(PPCContext& c) {
      st8(s + 0x5D, 0);                                 // wpad_err: none
      st8(s + 0x5E, p.pointer ? 2 : 0);                 // dpd_valid_fg: both sensor-bar points seen
      st8(s + 0x5F, format(dev));                       // data_format
@@ -9273,11 +9288,13 @@ index 7e95621..17500ac 100644
 +    if (dev == WPAD_DEV_FREESTYLE) {                  // ex_status.fs: the stick, the Nunchuk held still or shaken
          stf(s + 0x60, p.sx);
          stf(s + 0x64, p.sy);
-+        float fx = p.fs_shake ? ((pv.fs_swing = !pv.fs_swing) ? 2.0f : -2.0f) : 0.0f;
-+        stf(s + 0x68, fx);
-         stf(s + 0x6C, -1.0f);                         // acc: gravity along -y
+-        stf(s + 0x6C, -1.0f);                         // acc: gravity along -y
 -        stf(s + 0x74, 1.0f);                          // acc_value; acc_speed 0
-+        stf(s + 0x74, std::sqrt(1.0f + fx * fx));     // acc_value
++        float fx = -std::sin(roll) + (p.fs_shake ? ((pv.fs_swing = !pv.fs_swing) ? 2.0f : -2.0f) : 0.0f);
++        float fy = -std::cos(roll);                   // acc: gravity along -y, turned with the Remote
++        stf(s + 0x68, fx);
++        stf(s + 0x6C, fy);
++        stf(s + 0x74, std::sqrt(fy * fy + fx * fx));  // acc_value
 +        stf(s + 0x78, p.fs_shake ? 4.0f : 0.0f);      // acc_speed: a full swing
      }
 -    if (classic_game) {                               // ex_status.cl
@@ -9285,7 +9302,7 @@ index 7e95621..17500ac 100644
          ClassicState k = video_classic((int)chan);
          if (classic_filter) classic_filter((int)chan, k);
          st32(s + 0x60, k.buttons);                    // hold, trig, release
-@@ -264,8 +298,8 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+@@ -264,8 +302,8 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
          st8(s + 0x29, (uint8_t)WPAD_ERR_NO_CONTROLLER);
          return dev;
      }
@@ -9296,17 +9313,18 @@ index 7e95621..17500ac 100644
      st8(s + 0x28, (uint8_t)dev);                      // dev, err: none
      if (dev == WPAD_DEV_FREESTYLE) {                  // fsAccX, Y, Z (s16), fsStickX, Y (s8): held still
          st16(s + 0x2A, 512);
-@@ -370,6 +404,9 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
+@@ -370,6 +408,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
  void wpad_set_classic(bool on) { classic_game = on; }
  void wpad_set_nunchuk(bool on) { nunchuk_game = on; }
  void wpad_set_classic_filter(WpadClassicFilter f) { classic_filter = f; }
 +void wpad_set_remote(bool on) { remote_chan0 = on; }
 +bool wpad_remote() { return remote_chan0; }
 +void wpad_set_remote_filter(WpadRemoteFilter f) { remote_filter = f; }
++void wpad_set_roll(WpadRoll f) { roll_of = f; }
  void wpad_filter_classic(int chan, ClassicState& s) { if (classic_filter) classic_filter(chan, s); }
  
  void wpad_install() {
-@@ -440,3 +477,16 @@ void wpad_install() {
+@@ -440,3 +482,16 @@ void wpad_install() {
      ppc_hook("WPADGetLatestIndexInBuf", hle_WPADGetLatestIndexInBuf);
      ppc_hook("kpad_wpad_status", hle_kpad_wpad_status);
  }

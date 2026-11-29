@@ -30,6 +30,7 @@ void install_mouse() {
     install_players();
     install_look();
     install_motion();
+    install_lean();
     video_keep_cursor(true); //the game draws no pointer, a free cursor is the system's
     mouse_capture(true);
 }
