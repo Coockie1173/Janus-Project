@@ -157,7 +157,16 @@ void click(float x, float y) {
 bool HotkeyDown(const SDL_KeyboardEvent& k)
 {
 	std::string said;
-	if (k.repeat || overlay_open() || !PressHotkeys(k.scancode, said)) return false;
+	if (k.repeat || overlay_open()) return false;
+	if (!PressHotkeys(k.scancode, said))
+	{
+		//F8 switches motion controls unless a hotkey of the player's is on it
+		if (k.scancode != SDL_SCANCODE_F8) return false;
+		set_motion_controls(!motion_controls());
+		debug_setting("motion_controls", motion_controls() ? 1.0f : 0.0f);
+		g_dirty = true;
+		said = std::string("Motion Controls: ") + (motion_controls() ? "On" : "Off");
+	}
 	if (g_dirty)
 	{
 		save_launch_settings();

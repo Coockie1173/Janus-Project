@@ -208,7 +208,7 @@ void net_command_look(uint32_t cmd, bool first) {
     float yaw = 0, pitch = 0;
     if (first) {
         uint32_t ctrl = local_controller();
-        bool turns = ctrl && g_mouse_sens > 0 && !lib_mouse_taken() && g_mouse_mode != 2 && !ld8(kPaused) && !overlay_open() && !is_tank(ctrl) && look_mode(ctrl) == kLookView;
+        bool turns = ctrl && g_mouse_sens > 0 && !lib_mouse_taken() && g_mouse_mode != 2 && !ld8(kPaused) && !overlay_open() && !is_tank(ctrl) && look_mode(ctrl) == kLookView && !motion_controls();
         if (turns) {
             float dx = 0, dy = 0;
             video_take_mouse_motion(dx, dy);
@@ -340,7 +340,7 @@ float stick_sens_for(int axis, bool zl_now) {
 }
 
 void mouse_stick(ClassicState& s) {
-    g_stick_took = g_mouse_sens > 0 && !lib_mouse_taken() && in_play() && !overlay_open() && stick_look_allowed() && mouse_on_stick();
+    g_stick_took = g_mouse_sens > 0 && !motion_controls() && !lib_mouse_taken() && in_play() && !overlay_open() && stick_look_allowed() && mouse_on_stick();
     if (!g_stick_took) return;
     //the mouse's speed measured over at least 4 ms, every read in between gets the same
     static auto last = std::chrono::steady_clock::now();

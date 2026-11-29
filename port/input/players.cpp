@@ -211,7 +211,7 @@ void controller_update(PPCContext& c) {
             }
             Look look = look_mode(ctrl);
             tas_controller(ctrl);
-            if (g_mouse_sens > 0 && !lib_mouse_taken() && !ld8(kPaused) && !overlay_open() && look != kLookLocked && !mouse_on_stick() && !net_turns() && !is_tank(ctrl)) {
+            if (g_mouse_sens > 0 && !lib_mouse_taken() && !ld8(kPaused) && !overlay_open() && look != kLookLocked && !mouse_on_stick() && !net_turns() && !is_tank(ctrl) && !motion_controls()) {
                 g_look_frame = frame;
                 if (look == kLookAim) mouse_aim(ctrl);
                 else mouse_look(ctrl, player);

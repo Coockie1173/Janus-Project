@@ -41,6 +41,12 @@ bool network_game(); //hosted or joined
 bool multiplayer_game(); //a network game or a split screen level, not the campaign
 bool sprint_key(); //the sprint key is down this frame
 
+//motion.cpp
+void install_motion();
+void motion_frame(); //once a frame
+bool motion_controls(); //the remote and nunchuk, the mouse points
+void set_motion_controls(bool on);
+
 //prompts.cpp
 std::string game_text(const PPCContext& c, uint32_t hash); //one of the game's texts, empty when it has none
 void install_prompts();

@@ -1,0 +1,131 @@
+//motion controls: the wii remote and nunchuk the game plays with on the console, the mouse as the pointer
+//
+//the game reads each channel's dev_type every frame (fn_80299B40 after KPADRead) and folds the
+//remote and nunchuk's buttons or the classic's into one mask, so it plays with whatever's plugged
+//in from one read to the next. channel 1 holds a remote and nunchuk while this is on
+//(wpad_set_remote), the cursor stays inside the picture and points: the reticle goes where it is
+//and the game turns the view near the edges, as with a remote
+//
+//the keys and the pad stay bound as the classic controller (keys.txt): its state goes through the
+//port's classic filter as always (the wheel, sprint, the aim lock, weapon slots) and its buttons
+//become the remote's that do the same in the game's default layouts
+#include "input/mouse.h"
+#include <atomic>
+#include <iterator>
+#include <cstdlib>
+#include <cstring>
+
+namespace ge
+{
+namespace
+{
+
+//KPAD's classic bits
+const uint32_t kClUp = 0x0001, kClLeft = 0x0002, kClZR = 0x0004, kClX = 0x0008, kClA = 0x0010, kClY = 0x0020, kClB = 0x0040,
+	kClZL = 0x0080, kClR = 0x0200, kClPlus = 0x0400, kClMinus = 0x1000, kClL = 0x2000, kClDown = 0x4000, kClRight = 0x8000;
+//and the remote's, with the nunchuk's c and z
+const uint32_t kRmLeft = 0x0001, kRmRight = 0x0002, kRmDown = 0x0004, kRmUp = 0x0008, kRmPlus = 0x0010, kRm2 = 0x0100,
+	kRm1 = 0x0200, kRmB = 0x0400, kRmA = 0x0800, kRmMinus = 0x1000, kRmZ = 0x2000, kRmC = 0x4000;
+
+//a classic button, then what it is on the remote: a button or a shake
+struct Swap
+{
+	uint32_t classic;
+	uint32_t remote;
+	bool shake;
+	bool nunchukShake;
+};
+
+//menus: the same buttons
+const Swap kMenus[]{
+	{kClUp, kRmUp}, {kClDown, kRmDown}, {kClLeft, kRmLeft}, {kClRight, kRmRight},
+	{kClA, kRmA}, {kClB, kRmB}, {kClPlus, kRmPlus}, {kClMinus, kRmMinus},
+};
+//play: the classic's default layout (Goldfinger Pro, see config/keys.txt) onto the remote's (Vesper),
+//as the game's Button Layout and Gestures pages draw them
+const Swap kPlay[]{
+	{kClZR, kRmB}, //fire
+	{kClZL, kRmZ}, //aim down the sight
+	{kClA, kRmC}, //crouch
+	{kClB, kRmA}, //action, sprint
+	{kClY, kRmMinus}, //reload
+	{kClR, kRmPlus}, //grenade
+	{kClX, kRmRight}, //cycle grenades
+	{kClUp, kRmUp}, //firing mode
+	{kClDown, kRmLeft}, //smartphone
+	{kClLeft, kRmDown}, //cycle weapon, the remote has the one way
+	{kClRight, kRmDown},
+	{kClPlus, kRm1}, //pause
+	{kClMinus, kRm2}, //night vision, scoreboard
+	{kClL, 0, false, true}, //melee, a shake of the nunchuk
+};
+
+std::atomic<bool> g_motion{false};
+bool g_trace = false;
+
+void Apply(const Swap* pSwaps, size_t count, uint32_t classic, PadState& p)
+{
+	for (size_t i = 0; i < count; ++i)
+	{
+		if (!(classic & pSwaps[i].classic)) continue;
+		p.buttons |= pSwaps[i].remote;
+		p.shake |= pSwaps[i].shake;
+		p.fs_shake |= pSwaps[i].nunchukShake;
+	}
+}
+
+//the remote as the game reads it: the mouse points, the classic's buttons and left stick are the remote's and the nunchuk's
+void RemoteFilter(int chan, PadState& p)
+{
+	ClassicState k = video_classic(chan);
+	wpad_filter_classic(chan, k);
+	PadState remote{};
+	remote.x = p.x;
+	remote.y = p.y;
+	remote.pointer = p.pointer && !overlay_open();
+	remote.sx = k.lx;
+	remote.sy = k.ly;
+	//a load screen has the player already and a cutscene under it, its continue is a's on both. so
+	//in a cutscene a stays a and the rest is play's (a qte is a melee or a fire)
+	if (!in_play() || !local_controller()) Apply(kMenus, std::size(kMenus), k.buttons, remote);
+	else if (local_in_cutscene())
+	{
+		Apply(kPlay, std::size(kPlay), k.buttons & ~kClA, remote);
+		if (k.buttons & kClA) remote.buttons |= kRmA;
+	}
+	else Apply(kPlay, std::size(kPlay), k.buttons, remote);
+	if (g_trace && remote.buttons != p.buttons)
+	{
+		static uint32_t said = ~0u;
+		if (said != remote.buttons) rt_log("goldeneye: motion: classic %04X is the remote's %04X%s%s", k.buttons, remote.buttons, remote.shake ? ", shaken" : "", remote.fs_shake ? ", the nunchuk shaken" : "");
+		said = remote.buttons;
+	}
+	p = remote;
+}
+
+} //namespace
+
+bool motion_controls() { return g_motion; }
+
+void set_motion_controls(bool on)
+{
+	if (g_motion.exchange(on) != on) rt_log("goldeneye: motion controls %s", on ? "on: the remote and nunchuk, the mouse points" : "off: the classic controller, the mouse looks");
+}
+
+//once a frame: channel 1's remote holds the nunchuk or the classic, the cursor stays in the picture while it points
+void motion_frame()
+{
+	const bool on = g_motion;
+	if (wpad_remote() != on) wpad_set_remote(on);
+	video_confine_mouse(on && !overlay_open() && !lib_mouse_taken());
+}
+
+void install_motion()
+{
+	g_trace = std::getenv("GE_TRACE") != nullptr;
+	if (const char* pOn = std::getenv("GE_MOTION")) g_motion = std::atoi(pOn) != 0;
+	wpad_set_remote_filter(RemoteFilter);
+	motion_frame();
+}
+
+} //namespace ge

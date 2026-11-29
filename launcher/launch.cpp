@@ -53,7 +53,7 @@ namespace
 	//what a setting is when settings.env doesn't say
 	const std::map<std::string, std::string> kDefaults{
 		{ "fps", "auto" }, { "fov", "49" }, { "mouse", "1.0" }, { "online", "1" }, { "fullscreen", "0" }, { "faststart", "0" },
-		{ "mousemode", "auto" }, { "mouseinvert", "0" }, { "adsfov", "22.5" }, { "adssens", "0.5" }, { "aimlock", "0" },
+		{ "mousemode", "auto" }, { "mouseinvert", "0" }, { "adsfov", "22.5" }, { "adssens", "0.5" }, { "aimlock", "0" }, { "motion", "0" },
 		{ "mouseeverywhere", "0" }, { "skiplist", "" }, { "skipmovies", "0" }, { "notutorials", "0" }, { "nocolourfilter", "0" },
 		{ "autosave", "1" }, { "leveltimer", "1" }, { "autoqte", "0" }, { "autostart", "0" }, { "extrasmenu", "0" },
 		{ "onlineunlocks", "1" }, { "unlockall", "0" }, { "staminameter", "0" }, { "vsync", "0" }, { "ping", "1" },
@@ -64,7 +64,7 @@ namespace
 	//the environment variable the port reads for each
 	const std::pair<const char*, const char*> kVariables[]{
 		{ "GE_FPS", "fps" }, { "GE_FOV", "fov" }, { "GE_MOUSE", "mouse" }, { "GE_MOUSE_MODE", "mousemode" },
-		{ "GE_MOUSE_INVERT", "mouseinvert" }, { "GE_ADS_FOV", "adsfov" }, { "GE_ADS_SENS", "adssens" }, { "GE_AIM_LOCK", "aimlock" },
+		{ "GE_MOUSE_INVERT", "mouseinvert" }, { "GE_ADS_FOV", "adsfov" }, { "GE_ADS_SENS", "adssens" }, { "GE_AIM_LOCK", "aimlock" }, { "GE_MOTION", "motion" },
 		{ "GE_MOUSE_EVERYWHERE", "mouseeverywhere" }, { "GE_SKIP_LIST", "skiplist" }, { "GE_LEVEL_TIMER", "leveltimer" },
 		{ "GE_AUTO_QTE", "autoqte" }, { "GE_AUTO_START", "autostart" }, { "GE_SKIP_MOVIES", "skipmovies" },
 		{ "GE_NO_TUTORIALS", "notutorials" }, { "GE_NO_COLOUR_FILTER", "nocolourfilter" }, { "GE_AUTOSAVE", "autosave" },

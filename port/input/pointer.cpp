@@ -51,7 +51,8 @@ void PointerUpdate(PPCContext& c)
 	orig_pointer_update(c);
 	float x = 0, y = 0;
 	bool left = false;
-	if (!guest_ptr(pointer) || !Cursor(x, y, left)) { g_last_x = g_last_y = -1; return; }
+	//with motion controls on the remote points, the game takes its place itself
+	if (!guest_ptr(pointer) || motion_controls() || !Cursor(x, y, left)) { g_last_x = g_last_y = -1; return; }
 	const bool inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
 	const bool moved = x != g_last_x || y != g_last_y;
 	g_last_x = x;
@@ -73,7 +74,7 @@ void PointerUpdate(PPCContext& c)
 void pointer_frame(uint32_t frame)
 {
 	const uint32_t kFrames = 3;
-	video_keep_cursor(g_used_frame == 0 || frame - g_used_frame > kFrames);
+	video_keep_cursor(!motion_controls() && (g_used_frame == 0 || frame - g_used_frame > kFrames));
 }
 
 bool menu_cursor(float& x, float& y, bool& left)

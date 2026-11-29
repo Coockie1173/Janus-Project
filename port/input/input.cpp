@@ -29,6 +29,7 @@ void install_mouse() {
     //hooked whatever the sensitivity is, the settings menu can turn mouse look on and off in play
     install_players();
     install_look();
+    install_motion();
     video_keep_cursor(true); //the game draws no pointer, a free cursor is the system's
     mouse_capture(true);
 }
@@ -49,6 +50,7 @@ void set_mouse_everywhere(bool on) { g_mouse_everywhere = on; }
 //once a game frame, with nobody to turn (a menu, a pause) the mouse's motion is dropped
 void mouse_applied(uint32_t frame) { g_look_frame = frame; }
 void mouse_frame(uint32_t f) {
+    motion_frame();
     mouse_capture(!overlay_open());
     if (!g_stick_took && !lib_mouse_taken() && g_look_frame != f - 1 && g_look_frame != f) {
         float dx, dy;
@@ -59,7 +61,7 @@ void mouse_frame(uint32_t f) {
 //the cursor is the game's while it plays and free while an overlay (F1, F3) is up
 //the cursor is captured and hidden in play only: in a menu, a pause or a load it is free and seen
 void mouse_capture(bool on) {
-    const bool captured = on && g_mouse_sens > 0 && in_play();
+    const bool captured = on && g_mouse_sens > 0 && in_play() && !motion_controls();
     static std::atomic<int> was{-1};
     if (was.exchange(captured) != (int)captured && std::getenv("GE_TRACE")) rt_log("goldeneye: the cursor is %s", captured ? "captured and hidden" : "free");
     video_set_relative_mouse(captured);

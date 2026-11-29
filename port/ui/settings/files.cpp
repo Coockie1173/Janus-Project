@@ -55,6 +55,9 @@ NextStart& next_start() {
 //in TAS mode (lib_steering) a movie's settings and the ones changed while it's made are the run's,
 //not the player's: only the keys chosen in the menu are written then
 void write_launch_values(const std::vector<std::pair<std::string, std::string>>& values) {
+    //a run that left the saved settings out (GE_SAVED_SETTINGS=0, the scripted ones) doesn't write over them either
+    const char* use = std::getenv("GE_SAVED_SETTINGS");
+    if (use && std::atoi(use) == 0) return;
     auto lines = read_lines(GE_SETTINGS_FILE);
     if (lines.empty()) lines.push_back("# written by the launcher, read when the game is started");
     for (auto& [name, value] : values) {
@@ -92,7 +95,7 @@ void save_launch_settings() {
     std::vector<std::pair<std::string, std::string>> values = {
         {"LAUNCH_FOV", fov_text}, {"LAUNCH_MOUSE", mouse_text},
         {"LAUNCH_MOUSEMODE", modes[mouse_mode()]}, {"LAUNCH_MOUSEINVERT", mouse_invert() ? "1" : "0"},
-        {"LAUNCH_ADSFOV", ads_fov_text}, {"LAUNCH_ADSSENS", ads_sens_text}, {"LAUNCH_AIMLOCK", aim_lock() ? "1" : "0"},
+        {"LAUNCH_ADSFOV", ads_fov_text}, {"LAUNCH_ADSSENS", ads_sens_text}, {"LAUNCH_AIMLOCK", aim_lock() ? "1" : "0"}, {"LAUNCH_MOTION", motion_controls() ? "1" : "0"},
         {"LAUNCH_MOUSEEVERYWHERE", mouse_everywhere() ? "1" : "0"},
         {"LAUNCH_SKIPLIST", skip_list()}, {"LAUNCH_SKIPMOVIES", skip_movies() ? "1" : "0"}, {"LAUNCH_NOTUTORIALS", no_tutorials() ? "1" : "0"}, {"LAUNCH_NOCOLOURFILTER", no_colour_filter() ? "1" : "0"},
         {"LAUNCH_NOBLOOM", no_bloom() ? "1" : "0"}, {"LAUNCH_DOF", dof_text}, {"LAUNCH_INVERTFLASH", invert_flash() ? "1" : "0"}, {"LAUNCH_GRAIN", grain_text},

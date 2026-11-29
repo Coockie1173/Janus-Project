@@ -746,6 +746,25 @@ works: a press on a bar (`menu_cursor`, pointer.cpp) takes hold of it, and a cli
 switch's row (`RowAt`) changes it. `custom_frame` lets go of a held slider when the page goes, `custom_buttons` keeps a
 press that holds a slider from being a select.
 
+### `input/motion.cpp`
+
+Motion controls (F1 > Controls > Motion Controls, F8, `GE_MOTION=1`, `LAUNCH_MOTION`): the game
+plays as with the Wii Remote and Nunchuk. The game reads `dev_type` each frame (fn_80299B40 after
+`KPADRead`) and folds the Remote's or the Classic's buttons into one mask, so it can switch from one
+read to the next. `motion_frame` puts channel 1's Remote on the Nunchuk (wiikit's `wpad_set_remote`,
+which tells the game's extension callback) and keeps the cursor inside the picture
+(`video_confine_mouse`); the mouse is then the pointer: the reticle sits under it and the game turns
+the view near the edges (Control Settings > Wii Remote Presets). Mouse look, the mouse on the stick
+and the menus' cursor (pointer.cpp) step aside.
+`RemoteFilter` (wiikit's Remote filter) reads the Classic as bound in keys.txt, through
+`classic_filter` (wheel, sprint, aim lock, weapon slots...), and gives its buttons to the Remote:
+in menus the same buttons, in play by action from the Classic's default layout (Goldfinger Pro)
+to the Remote's (Vesper, as the game's Button Layout page draws it: B fire, Z aim, C crouch, A action,
+− reload, + grenade, D-pad up firing mode, left smartphone, right grenades, down weapon, 1 pause,
+2 night vision) and melee (L) as a shake of the Nunchuk. In a cutscene a stays a (the load screen's
+Continue has the opening cutscene under it), the rest is play's (the QTEs). The left stick is the
+Nunchuk's. Another layout picked in the game's menu moves the actions off those keys.
+
 ### `input/pointer.cpp`
 
 The mouse's cursor picks the menus' items. The menus have a pointer of their own
