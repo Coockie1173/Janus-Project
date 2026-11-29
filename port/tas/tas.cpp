@@ -433,6 +433,13 @@ std::string g_saveDir;
 const char* HostNandRoot() { return ios_nand_root(); }
 void HostSetNandRoot(const char* dir) { ios_set_nand_root(dir); }
 const char* HostSaveDir() { g_saveDir = ios_save_dir(); return g_saveDir.c_str(); }
+int HostPointer(float* x, float* y)
+{
+	const PadState p = video_pad();
+	*x = p.x;
+	*y = p.y;
+	return p.pointer ? 1 : 0;
+}
 
 const GeTasHost kHost{
 	GE_TAS_API_VERSION, sizeof(GeTasHost), GE_VERSION, HostLog,
@@ -447,6 +454,7 @@ const GeTasHost kHost{
 	HostViewClip, HostSetQuiet,
 	HostUiVersion, HostUiContext, HostUiAllocators, HostSetUiOpen, HostUiClosed, HostUiPlace, HostUiWhere,
 	HostNandRoot, HostSetNandRoot, HostSaveDir,
+	HostPointer,
 };
 
 void Shutdown()
@@ -527,6 +535,15 @@ bool tas_input(int chan, ClassicState& s)
 	s.lx = pad.lx; s.ly = pad.ly; s.rx = pad.rx; s.ry = pad.ry;
 	s.lt = pad.lt; s.rt = pad.rt;
 	s.extra = pad.extra;
+	return true;
+}
+
+bool tas_pointer(int chan, float& x, float& y, bool& valid)
+{
+	if (!g_pLib || g_pLib->size < offsetof(GeTasLib, Pointer) + sizeof(void*) || !g_pLib->Pointer) return false;
+	int on = valid ? 1 : 0;
+	if (!g_pLib->Pointer(chan, &x, &y, &on)) return false;
+	valid = on != 0;
 	return true;
 }
 

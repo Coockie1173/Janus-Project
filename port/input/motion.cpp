@@ -83,6 +83,7 @@ void RemoteFilter(int chan, PadState& p)
 	remote.x = p.x;
 	remote.y = p.y;
 	remote.pointer = p.pointer && !overlay_open();
+	tas_pointer(chan, remote.x, remote.y, remote.pointer);
 	remote.sx = k.lx;
 	remote.sy = k.ly;
 	//a load screen has the player already and a cutscene under it, its continue is a's on both. so

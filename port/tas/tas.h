@@ -22,6 +22,7 @@ void shots_bullet_contact(uint32_t bullet, uint32_t contact); //a bullet meets a
 void shots_npc_hit(uint32_t npc, uint32_t hit, float before); //a guard was hit, its health before (custom.cpp)
 bool tas_input(int chan, ClassicState& s); //the raw pad: true when the library's replaced it
 void tas_buttons(int chan, ClassicState& s); //the classic's filter, last
+bool tas_pointer(int chan, float& x, float& y, bool& valid); //the remote's pointer (motion controls): true when the library's replaced it
 uint32_t lib_fixed_rate(); //the rate the library holds the engine at, 0 none
 bool lib_frames_as_drawn();
 bool lib_mouse_taken(); //the mouse is the library's: it turns nothing and works no menu by itself

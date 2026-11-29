@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 11
+#define GE_TAS_API_VERSION 12
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -177,6 +177,10 @@ typedef struct GeTasHost
 	const char* (*NandRoot)(void);
 	void (*SetNandRoot)(const char* dir);
 	const char* (*SaveDir)(void); //the game's own save folder inside the NAND ("/title/00010000/534a4245/data")
+
+	//api 12: the cursor over the game's picture now, -1..1 across and down (the Wii Remote's pointer as the
+	//game takes it with motion controls), 0 when it isn't over the picture (x, y the last place then)
+	int (*Pointer)(float* x, float* y);
 } GeTasHost;
 
 //what the library gives back, any callback can be null
@@ -203,6 +207,10 @@ typedef struct GeTasLib
 
 	//api 11
 	int (*Steering)(void); //1 while the library may have a hand in play: best times aren't kept (game's thread)
+
+	//api 12: the Wii Remote's pointer as the game reads it (motion controls on), after the pad's Input: 1 when the
+	//library's replaces it. x, y -1..1 across and down, valid 0 for a Remote pointing off the screen (game's thread)
+	int (*Pointer)(int chan, float* x, float* y, int* valid);
 } GeTasLib;
 
 //the one export, null when the library doesn't want to run
