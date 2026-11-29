@@ -36,6 +36,11 @@
 //- the blend also puts the copy's whole state on ours when they've drifted apart
 //  (ge_player_state_apply 801250C0: the player state, crouch, sprinting, a fall, the gun's
 //  animation): for our own player it waits until it's been asked for kWait running
+//- the state isn't put on a player without a body: ge_player_state_apply takes the body's two parts
+//  (01020017 the body, 01020016 cp_bondfp, from the entity's +0x14C list) and gives cp_bondfp to the
+//  animation lookup (fn_80168C50 > fn_803062D0) without a check for 0. a player made with no skin
+//  has none (net/character.cpp, ge_player_body_part): one of the host's in the lobby (01080004)
+//  that a joined console still reads (fn_80127A20 at 80128178), guest read at 0x1C
 //every console in the game needs it, it changes what a command is
 #include "ge.h"
 #include <atomic>
@@ -58,6 +63,8 @@ const uint32_t kWriteBit{ 0x80126020 }, kWriteFloat{ 0x801260D0 }; //(stream, bo
 const uint32_t kReadBit{ 0x80126300 }, kReadFloat{ 0x80126400 }; //(stream, where to) and (stream, where to, f1..f3)
 const uint32_t kInputCtrl{ 0x38 }, kCtrlEntity{ 0x4 }, kCtrlState{ 0x704 }, kStateDead{ 5 }, kCtrlPitch{ 0xC64 };
 const uint32_t kEntityPlace{ 0xF8 }, kEntityRot{ 0xD8 }, kEntityYaw{ 0xDC }, kEntityMatrixOk{ 0x8E }, kEntityView{ 0x16C }, kViewPitch{ 0x768 };
+const uint32_t kEntityParts{ 0x14C }, kPartNext{ 0x4 }, kPartModel{ 0x1C }, kModelFile{ 0x20 };
+const uint32_t kBodyFile{ 0x01020017 }, kArmsFile{ 0x01020016 };
 const uint32_t kBlendCopy{ 0x4C }, kReplicaToCtrl{ 0x4E8 };
 const uint32_t kBlock{ 0xC74 }, kBlockSize{ 0x368 }, kLive{ 0x71C }, kLiveSize{ 0x50 }, kLive2{ 0x1C0 }; //what the blend copies over ours
 const uint32_t kEntityBody{ 0x158 }, kBodyFlags{ 0x8 };
@@ -355,8 +362,25 @@ void Blend(PPCContext& c)
 }
 
 //(controller, the state of another) in our own player's blend: the host's state waits kWait
+//(entity, file) the entity has a body part made from that file
+bool HasPart(uint32_t entity, uint32_t file)
+{
+	for (uint32_t part{ ld32(entity + kEntityParts) }, n{}; guest_ptr(part) && n < 64; part = ld32(part + kPartNext), ++n)
+	{
+		const uint32_t model{ ld32(part + kPartModel) };
+		if (guest_ptr(model) && ld32(model + kModelFile) == file) return true;
+	}
+	return false;
+}
+
 void StateApply(PPCContext& c)
 {
+	const uint32_t entity{ guest_ptr(c.r[3]) ? ld32(c.r[3] + kCtrlEntity) : 0 };
+	if (!guest_ptr(entity) || !HasPart(entity, kBodyFile) || !HasPart(entity, kArmsFile))
+	{
+		if (g_trace) rt_log("goldeneye: owned: no state for %08X, it has no body", c.r[3]);
+		return;
+	}
 	if (!g_ownBlend || c.r[3] != g_ownBlend)
 	{
 		orig_state_apply(c);
