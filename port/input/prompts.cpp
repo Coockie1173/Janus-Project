@@ -22,6 +22,12 @@
 //a key is drawn in the game's own highlight colour (the font's colour code 0x2801, what a
 //text's <C1> tag gives), so it stands out the way the button's picture did
 //
+//with motion controls (motion.cpp) the game shows the remote's buttons and the nunchuk's gestures.
+//the prompts ask ge_prompt_buttons (801CF680) for an action's buttons, which go by the input
+//object's +0x136 (0 the remote's layout and glyphs, else the classic's): for that call it's the
+//classic's, so a prompt names the key that does it (motion.cpp gives the remote the classic's
+//buttons by action). the menus' tags still write the remote's a and b (0x2701, 0x2702)
+//
 //GE_TRACETEXT=1 log every text the game looks up and every tag written out, once each
 #include "ge.h"
 #include <SDL3/SDL.h>
@@ -55,6 +61,8 @@ struct Shown { const char* key; const char* as; }; //a key's name in the file, a
 const Shown kShown[] = {
 	{"Mouse Left", "Left Click"}, {"Mouse Right", "Right Click"}, {"Mouse Middle", "Middle Click"},
 	{"Return", "Enter"}, {"Keypad Enter", "Enter"}};
+const Glyph kRemoteGlyphs[] = {{0x2701, "A"}, {0x2702, "B"}}; //with motion controls, the menus' two
+const uint32_t kStyle = 0x136, kStyleClassic = 1; //of the input object: which controller's layout a prompt shows
 const char* const kMenuKeys[] = {"Return", "Keypad Enter", "Backspace", "Escape"};
 const uint32_t kTags = 0x8057A8A0; //the twelve tags, a pointer each
 const uint32_t kButtonGlyph = 0x80199040; //(a button's hash) -> its character in the font
@@ -75,7 +83,7 @@ const auto kReadEvery = std::chrono::milliseconds(500);
 
 using Clock = std::chrono::steady_clock;
 PPCFunc orig_text_msg = nullptr, orig_text_action = nullptr, orig_text_tag = nullptr;
-PPCFunc orig_hud_prompt = nullptr, orig_hud_prompt_text = nullptr;
+PPCFunc orig_hud_prompt = nullptr, orig_hud_prompt_text = nullptr, orig_prompt_buttons = nullptr;
 PPCFunc button_glyph = nullptr, orig_string_set = nullptr, text_msg = nullptr;
 bool g_trace = false;
 std::map<std::string, std::vector<std::string>> g_keys; //a button's name in lower case, its keys
@@ -149,22 +157,41 @@ std::string KeyOf(const char* button, bool menu)
 }
 
 //and for a character of the font, empty when it stays
-std::string KeyFor(uint32_t ch, bool menu)
+const char* ButtonOf(uint32_t ch)
 {
 	for (const Glyph& g : kGlyphs)
 	{
-		if (g.ch == ch) return KeyOf(g.button, menu);
+		if (g.ch == ch) return g.button;
 	}
-	return {};
+	if (!motion_controls()) return nullptr;
+	for (const Glyph& g : kRemoteGlyphs)
+	{
+		if (g.ch == ch) return g.button;
+	}
+	return nullptr;
+}
+
+std::string KeyFor(uint32_t ch, bool menu)
+{
+	const char* pButton = ButtonOf(ch);
+	return pButton ? KeyOf(pButton, menu) : std::string();
 }
 
 bool IsButton(uint32_t ch, const char* button)
 {
-	for (const Glyph& g : kGlyphs)
-	{
-		if (g.ch == ch) return !SDL_strcasecmp(g.button, button);
-	}
-	return false;
+	const char* pButton = ButtonOf(ch);
+	return pButton && !SDL_strcasecmp(pButton, button);
+}
+
+//(the input object, r4 the action's bit, r5 r6 where the two hashes go, r7): with motion controls, the classic's
+void PromptButtons(PPCContext& c)
+{
+	const uint32_t input = c.r[3];
+	if (!motion_controls() || !guest_ptr(input)) { orig_prompt_buttons(c); return; }
+	const uint8_t style = ld8(input + kStyle);
+	st8(input + kStyle, kStyleClassic);
+	orig_prompt_buttons(c);
+	st8(input + kStyle, style);
 }
 
 //a key's text onto a prompt's characters, the two marks as the font's colour codes
@@ -429,12 +456,13 @@ void install_prompts()
 	orig_text_msg = ppc_hook("GetTextMsg_MENU_Text", TextMsg);
 	orig_text_action = ppc_hook("ge_text_action", TextAction);
 	orig_text_tag = ppc_hook("ge_text_tag", TextTag);
+	orig_prompt_buttons = ppc_hook("ge_prompt_buttons", PromptButtons);
 	orig_hud_prompt = ppc_hook("ge_hud_prompt", HudPrompt);
 	orig_hud_prompt_text = ppc_hook("ge_hud_prompt_text", HudPromptText);
 	button_glyph = ppc_lookup(kButtonGlyph);
 	text_msg = ppc_lookup(kTextMsg);
 	orig_string_set = ppc_hook("ge_string_set", StringSet);
-	if (!orig_text_action || !orig_text_tag || !orig_hud_prompt || !orig_hud_prompt_text || !button_glyph || !orig_string_set || !text_msg) rt_die("goldeneye: the prompts are not hooked in this build");
+	if (!orig_text_action || !orig_text_tag || !orig_hud_prompt || !orig_hud_prompt_text || !button_glyph || !orig_string_set || !text_msg || !orig_prompt_buttons) rt_die("goldeneye: the prompts are not hooked in this build");
 }
 
 } //namespace ge

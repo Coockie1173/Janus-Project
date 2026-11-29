@@ -763,7 +763,10 @@ to the Remote's (Vesper, as the game's Button Layout page draws it: B fire, Z ai
 − reload, + grenade, D-pad up firing mode, left smartphone, right grenades, down weapon, 1 pause,
 2 night vision) and melee (L) as a shake of the Nunchuk. In a cutscene a stays a (the load screen's
 Continue has the opening cutscene under it), the rest is play's (the QTEs). The left stick is the
-Nunchuk's. Another layout picked in the game's menu moves the actions off those keys.
+Nunchuk's. Another layout picked in the game's menu moves the actions off those keys. A switch puts
+the cursor in the middle of the picture (`video_center_mouse`). The prompts stay the bound keys:
+prompts.cpp runs `ge_prompt_buttons` (801CF680) with the input object's `+0x136` set to the
+Classic's, and takes the Remote's A and B characters in the menus' tags as A and B.
 
 ### `input/pointer.cpp`
 

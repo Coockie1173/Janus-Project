@@ -109,7 +109,9 @@ bool motion_controls() { return g_motion; }
 
 void set_motion_controls(bool on)
 {
-	if (g_motion.exchange(on) != on) rt_log("goldeneye: motion controls %s", on ? "on: the remote and nunchuk, the mouse points" : "off: the classic controller, the mouse looks");
+	if (g_motion.exchange(on) == on) return;
+	video_center_mouse(); //the pointer starts where the reticle was
+	rt_log("goldeneye: motion controls %s", on ? "on: the remote and nunchuk, the mouse points" : "off: the classic controller, the mouse looks");
 }
 
 //once a frame: channel 1's remote holds the nunchuk or the classic, the cursor stays in the picture while it points
