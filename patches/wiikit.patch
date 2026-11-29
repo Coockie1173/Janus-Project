@@ -4193,10 +4193,10 @@ index 23d837a..3311738 100644
 +}
 diff --git a/runtime/ios_net.h b/runtime/ios_net.h
 new file mode 100644
-index 0000000..af0c901
+index 0000000..2cba62a
 --- /dev/null
 +++ b/runtime/ios_net.h
-@@ -0,0 +1,826 @@
+@@ -0,0 +1,887 @@
 +// wiikit runtime — IOS's network devices, in high-level emulation. Included by
 +// ios.cpp, inside its namespace.
 +//
@@ -4366,8 +4366,65 @@ index 0000000..af0c901
 +    return PENDING;
 +}
 +
++// A worse link than the host's, for testing: WIIKIT_NET_LAG="ms[,jitter ms[,loss %]]" holds every
++// UDP datagram this console sends for ms (plus up to jitter more, kept in order) and drops loss % of
++// them. Set on both consoles of a pair for a round trip of twice ms.
++struct NetLag { double ms = 0, jitter = 0, loss = 0; bool on = false; };
++NetLag net_lag_read() {
++    NetLag l;
++    if (const char* e = std::getenv("WIIKIT_NET_LAG")) {
++        std::sscanf(e, "%lf,%lf,%lf", &l.ms, &l.jitter, &l.loss);
++        l.on = l.ms > 0 || l.jitter > 0 || l.loss > 0;
++        if (l.on) rt_log("net: a test link: UDP out held %.0f ms (+ up to %.0f), %.1f%% dropped", l.ms, l.jitter, l.loss);
++    }
++    return l;
++}
++const NetLag& net_lag() { static const NetLag l = net_lag_read(); return l; }   // read when first asked: rt_log is up by then
++struct HeldDatagram { Clock::time_point due; int fd; std::vector<char> data; sockaddr_in to; bool has_to; };
++std::deque<HeldDatagram> g_held;
++uint64_t g_lag_rng = 0x9E3779B97F4A7C15ull;
++double lag_random() {                                 // 0..1
++    g_lag_rng ^= g_lag_rng << 13; g_lag_rng ^= g_lag_rng >> 7; g_lag_rng ^= g_lag_rng << 17;
++    return (double)(g_lag_rng >> 11) / 9007199254740992.0;
++}
++void net_hold(int fd, const void* data, uint32_t len, const sockaddr_in* to) {
++    if (lag_random() * 100.0 < net_lag().loss) return;
++    auto due = Clock::now() + std::chrono::microseconds((int64_t)((net_lag().ms + lag_random() * net_lag().jitter) * 1000));
++    if (!g_held.empty()) due = std::max(due, g_held.back().due);
++    const char* b = (const char*)data;
++    g_held.push_back({due, fd, std::vector<char>(b, b + len), to ? *to : sockaddr_in{}, to != nullptr});
++}
++void net_release(Clock::time_point now) {
++    while (!g_held.empty() && g_held.front().due <= now) {
++        HeldDatagram& h = g_held.front();
++        ::sendto(h.fd, h.data.data(), (int)h.data.size(), NET_NOSIGNAL,
++                 h.has_to ? (const sockaddr*)&h.to : nullptr, h.has_to ? sizeof h.to : 0);
++        g_held.pop_front();
++    }
++}
++void net_unhold(int fd) {                             // its socket is closed
++    for (auto it = g_held.begin(); it != g_held.end();) it = it->fd == fd ? g_held.erase(it) : it + 1;
++}
++
++// WIIKIT_NET_STATS: every 10 s, how many UDP datagrams and bytes went out and came in
++struct NetStats { uint64_t out = 0, out_bytes = 0, in = 0, in_bytes = 0; Clock::time_point since = Clock::now(); };
++NetStats g_net_stats;
++void net_count(bool out, long bytes) {
++    static const bool on = std::getenv("WIIKIT_NET_STATS") != nullptr;
++    if (!on || bytes < 0) return;
++    (out ? g_net_stats.out : g_net_stats.in) += 1;
++    (out ? g_net_stats.out_bytes : g_net_stats.in_bytes) += (uint64_t)bytes;
++    auto now = Clock::now();
++    double secs = std::chrono::duration<double>(now - g_net_stats.since).count();
++    if (secs < 10) return;
++    rt_log("net: UDP %.1f/s out (%.0f bytes/s), %.1f/s in (%.0f bytes/s)", g_net_stats.out / secs, g_net_stats.out_bytes / secs,
++           g_net_stats.in / secs, g_net_stats.in_bytes / secs);
++    g_net_stats = NetStats{};
++}
++
 +bool net_update() {                                   // by the clock thread; true while calls wait
 +    auto now = Clock::now();
++    net_release(now);
 +    for (size_t i = 0; i < g_netops.size();) {
 +        NetOp& op = g_netops[i];
 +        int32_t r = 0;
@@ -4379,7 +4436,7 @@ index 0000000..af0c901
 +            reply(req, r);
 +        } else ++i;
 +    }
-+    return !g_netops.empty();
++    return !g_netops.empty() || !g_held.empty();
 +}
 +
 +void net_abort(int s, int32_t result) {               // the socket is closed under its waiting calls
@@ -4486,6 +4543,7 @@ index 0000000..af0c901
 +            uint32_t s = rd32(in);
 +            Sock* k = sock(s);
 +            if (!k) return -SO_EBADF;
++            net_unhold(k->fd);
 +            net_close(k->fd);
 +            *k = Sock{};
 +            net_abort((int)s, -SO_ENOTCONN);
@@ -4730,6 +4788,8 @@ index 0000000..af0c901
 +                if (!k) { r = -SO_EBADF; return true; }
 +                bool nb = k->nonblock || (flags & 4);
 +                if (k->tcp && connect_state(*k) == 1) { r = -SO_EAGAIN; return nb; }
++                if (!k->tcp) net_count(true, (long)len);
++                if (!k->tcp && net_lag().on) { net_hold(k->fd, host(data), len, has_dest ? &to : nullptr); r = (int32_t)len; return true; }
 +                long n = ::sendto(k->fd, (const char*)host(data), len, NET_NOSIGNAL | (flags & 1 ? MSG_OOB : 0),
 +                                  has_dest ? (const sockaddr*)&to : nullptr, has_dest ? sizeof to : 0);
 +                r = so_result(n, true);
@@ -4756,6 +4816,7 @@ index 0000000..af0c901
 +#ifdef _WIN32
 +                if (got < 0 && net_errno() == WSAEMSGSIZE) got = (long)len;   // a longer datagram: cut, as elsewhere
 +#endif
++                if (!k->tcp) net_count(false, got);
 +                r = so_result(got, true);
 +                if (got >= 0 && from) guest_addr(from, a);
 +                return nb || r != -SO_EAGAIN;
