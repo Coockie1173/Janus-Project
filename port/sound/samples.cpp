@@ -319,7 +319,8 @@ void Write(const Place& place, uint32_t at, const std::vector<uint8_t>& bytes)
 }
 
 //what a loaded bank of a place's gets: its row (found by the hash, the three zeros and the flags) and
-//its sample (found by the head it has now)
+//its sample, where the loaded row says it is (+0x1C is the sample's address once the bank is loaded),
+//when it has the head it's known to have there
 struct Change
 {
 	uint32_t hash{}, flagsChannels{};
@@ -331,39 +332,30 @@ struct Change
 //one pass over MEM1 and MEM2 for every change of a frame
 void PatchMemory(const std::vector<Change>& changes)
 {
-	const uint32_t kMagic = 0x4E474341; //"NGCA"
 	std::unordered_map<uint32_t, std::vector<const Change*>> byHash;
-	std::unordered_map<uint64_t, const Change*> byHead;
-	for (const Change& change : changes)
-	{
-		byHash[change.hash].push_back(&change);
-		byHead[HeadKey(change.oldHead.data())] = &change;
-	}
+	for (const Change& change : changes) byHash[change.hash].push_back(&change);
 	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
 	const auto start = Clock::now();
 	size_t rows = 0, samples = 0;
 	for (const auto& area : areas)
-		for (uint32_t at = 0; at + 0x40 <= area[1]; at += 4)
+		for (uint32_t at = 0; at + kMusxRowSize <= area[1]; at += 4)
 		{
 			const uint32_t a = area[0] + at, word = ld32r(a);
-			if (word == kMagic)
-			{
-				const auto it = byHead.find(HeadKey(PPC_MEM(a)));
-				if (it == byHead.end() || at + it->second->bytes.size() > area[1]) continue;
-				std::memcpy(PPC_MEM(a), it->second->bytes.data(), it->second->bytes.size());
-				at += (uint32_t)it->second->bytes.size() / 4 * 4 - 4;
-				++samples;
-				continue;
-			}
 			if ((word & kHashKind) != kSampleHashes) continue;
 			const auto it = byHash.find(word);
 			if (it == byHash.end() || ld32r(a + 8) || ld32r(a + 0xC) || ld32r(a + 0x10)) continue;
-			//every place of a hash gets the same length, loop, rate and size. +0x1C is the sample's
-			//address once the bank is loaded: it stays
-			const Change* pChange = it->second[0];
-			if ((ld32r(a + 0x18) & 0xFFFF) != pChange->flagsChannels) continue;
+			if ((ld32r(a + 0x18) & 0xFFFF) != it->second[0]->flagsChannels) continue;
+			//the place whose sample is at the row's address: the one with that head there
+			const uint32_t sample = ld32r(a + 0x1C);
+			if (!guest_ptr(sample)) continue;
+			const Change* pChange = nullptr;
+			for (const Change* pOne : it->second)
+				if (guest_ptr(sample + (uint32_t)pOne->bytes.size() - 1) && !std::memcmp(PPC_MEM(sample), pOne->oldHead.data(), kHeadKey)) pChange = pOne;
+			if (!pChange) continue;
 			for (uint32_t k : { 0x4u, 0x14u, 0x18u, 0x20u }) st32(a + k, Be32(pChange->row.data() + k));
+			std::memcpy(PPC_MEM(sample), pChange->bytes.data(), pChange->bytes.size());
 			++rows;
+			++samples;
 		}
 	if (g_trace) rt_log("goldeneye: audio packs: %zu sample(s) changed: %zu loaded row(s), %zu loaded sample(s), in %.1f ms", changes.size(), rows, samples, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
 }
