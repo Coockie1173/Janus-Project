@@ -29,6 +29,7 @@ void install_audio_packs(); //before the game runs
 void audio_packs_frame(); //once a frame, on the game's thread
 void audio_packs_read(uint32_t request); //the file system starts reading a piece of a request (files.cpp)
 std::vector<uint32_t> audio_streams_playing(); //the streams the game read in the last few seconds, by hash
+std::vector<uint32_t> audio_samples_playing(); //the soundbanks' samples voices started on in the last 3 seconds
 int audio_pack_count(); //by name
 const std::string& audio_pack_name(int pack);
 std::string audio_pack_about(int pack); //what it has, for the menu

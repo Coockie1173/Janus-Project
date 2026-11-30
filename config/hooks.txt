@@ -122,6 +122,7 @@ ge_player_read         # and read: the ping behind it
 ge_command_write       # a command is written for the host: the jump key behind it in a modded network game (port/fun/bunnyhop.cpp)
 ge_command_read        # and read on the host
 MIXInitChannel         # a new sound's mixer channel is made: silent, not at 0 dB, so it doesn't click when its voice runs a frame later (port/sound/sound.cpp)
+ge_voice_start         # a bank sample's voice starts: which sample it is, for the audio packs' F3 list and GE_TRACESOUND (port/sound/samples.cpp)
 ge_sound_update        # a playing sound is updated: one the level is in the way of is made quieter for that update (port/sound/occlusion.cpp)
 ge_sound_pan           # a voice's pan is worked out from where its sound is: one above the listener gets the high-pass, one below the low-pass (port/sound/height.cpp)
 PlayerCamera?          # the angle the player's view is drawn with is worked out: the Aim Field of View right after, so a cutscene's camera has it too (port/gameplay/fov.cpp)

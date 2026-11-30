@@ -65,5 +65,7 @@ void install_samples(); //after the packs and lists, before the lists are writte
 void samples_frame(); //the packs that changed, on the game's thread
 int samples_of(int pack); //the samples a pack replaces
 void samples_changed(); //a pack was turned on or off
+void install_samples_trace(); //which sample each voice starts on, whether there are packs or not
+std::vector<uint32_t> samples_playing(); //the samples voices started on in the last 3 seconds
 
 } //namespace ge::audio

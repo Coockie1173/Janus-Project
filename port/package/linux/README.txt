@@ -117,7 +117,8 @@ Where things are
                     music loops back to, else it loops from the start. It plays the way
                     the game's own would: at its volume, with the level's echo, from
                     where the sound is in the world, as loud as the sound it replaces.
-                    F3 lists the streams playing, by hash
+                    F3 lists the streams playing and the sound effects lately played,
+                    by hash
     run.log         the log of the last run
     crashes/        a folder for each crash or stall, with what the game was doing
     shadercache/    compiled shaders; safe to delete

@@ -305,6 +305,13 @@ void watches() {
             streams += text;
         }
         ImGui::TextDisabled("streams playing: %s", streams.empty() ? "none" : streams.c_str());
+        std::string samples;
+        for (uint32_t hash : audio_samples_playing()) {
+            char text[12];
+            std::snprintf(text, sizeof text, "%s%08X", samples.empty() ? "" : " ", hash);
+            samples += text;
+        }
+        ImGui::TextDisabled("samples lately: %s", samples.empty() ? "none" : samples.c_str());
         if (!g_error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", g_error.c_str());
         ImGui::SetNextItemWidth(260);
         ImGui::InputTextWithHint("##filter", "filter (name or group)", g_filter, sizeof g_filter);

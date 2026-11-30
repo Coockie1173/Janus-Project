@@ -18,15 +18,23 @@
 //on the disc for the banks still to load, and in memory for the loaded ones: their rows (the hash and
 //the three zeros) and their samples (by the head that is there now). not while a bank that has it is
 //being read
+//
+//which sample a voice plays: ge_voice_start has the sample's head in memory, and the first 0x2C bytes
+//of a head (its length and its predictor pairs) say which of the disc's it is: a thread reads every
+//bank's samples' heads once. F3 lists the samples lately played, GE_TRACESOUND logs each
 #include "sound/audiopacks.h"
 #include "disc.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
 #include <future>
 #include <map>
+#include <mutex>
 #include <set>
+#include <thread>
+#include <unordered_map>
 
 namespace ge::audio
 {
@@ -61,6 +69,76 @@ struct Sample
 
 std::vector<std::unique_ptr<Sample>> g_samples;
 std::map<int, int> g_counts; //by pack, the samples it has a place for
+
+const uint32_t kHeadKey = 0x2C, kPlayableAdpcm = 3;
+std::unordered_map<uint64_t, uint32_t> g_heads; //a head's first bytes -> the sample's hash, every bank's
+std::atomic<bool> g_headsReady{ false };
+std::mutex g_playedLock;
+std::unordered_map<uint64_t, uint32_t> g_madeHeads; //the heads of the samples made, the same
+std::vector<std::pair<uint32_t, Clock::time_point>> g_played; //the samples voices started lately
+PPCFunc orig_voice_start = nullptr;
+
+uint64_t HeadKey(const uint8_t* head)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (uint32_t i = 0; i < kHeadKey; ++i) h = (h ^ head[i]) * 1099511628211ull;
+	return h;
+}
+
+void ReadHeads()
+{
+	std::unordered_map<uint64_t, uint32_t> heads;
+	ForEachBank([&](const Bank& bank)
+	{
+		uint64_t data = 0;
+		if (!disc_file(g_lists[bank.list].data.c_str(), &data, nullptr)) return;
+		for (uint32_t at = kHead; at + kMusxRowSize <= bank.waves; at += 4)
+		{
+			const uint8_t* row = &bank.head[at];
+			if ((Be32(row) & kHashKind) != kSampleHashes || Be32(row + 8) || Be32(row + 0xC) || Be32(row + 0x10) || (Be32(row + 0x18) >> 8 & 0xFF) != kDspFlags) continue;
+			uint8_t head[kHeadKey];
+			disc_read(data + bank.place + bank.waves + Be32(row + 0x1C), head, sizeof head);
+			if (!std::memcmp(head, "NGCA", 4)) heads.emplace(HeadKey(head), Be32(row));
+		}
+	});
+	g_heads = std::move(heads);
+	g_headsReady = true;
+	if (g_trace) rt_log("goldeneye: audio packs: %zu samples' heads known", g_heads.size());
+}
+
+//(voice, playable): the sample an ADPCM voice starts on
+void VoiceStart(PPCContext& c)
+{
+	const uint32_t playable = c.r[4];
+	if (guest_ptr(playable) && ld32(playable + 4) == kPlayableAdpcm && ld32(playable + 0x14))
+	{
+		const uint32_t head = ld32(playable + 8) + ld32(playable + 0x18) * (ld32(playable + 0xC) / ld32(playable + 0x14));
+		if (guest_ptr(head) && guest_ptr(head + kHeadKey))
+		{
+			const uint64_t key = HeadKey(PPC_MEM(head));
+			uint32_t hash = 0;
+			{
+				std::lock_guard<std::mutex> lock(g_playedLock);
+				const auto made = g_madeHeads.find(key);
+				if (made != g_madeHeads.end()) hash = made->second;
+			}
+			if (!hash && g_headsReady)
+			{
+				const auto it = g_heads.find(key);
+				if (it != g_heads.end()) hash = it->second;
+			}
+			if (hash)
+			{
+				const auto now = Clock::now();
+				std::lock_guard<std::mutex> lock(g_playedLock);
+				g_played.erase(std::remove_if(g_played.begin(), g_played.end(), [&](const auto& p) { return p.first == hash || now - p.second > std::chrono::seconds(5); }), g_played.end());
+				g_played.push_back({ hash, now });
+				if (g_trace) rt_log("sound: sample %08X starts, frame %u", hash, ld32(kFrameCount));
+			}
+		}
+	}
+	orig_voice_start(c);
+}
 
 uint32_t RowSamples(const uint8_t* row) { return Be32(row + 4); }
 uint32_t RowRate(const uint8_t* row) { return Be32(row + 0x18) >> 16; }
@@ -132,6 +210,11 @@ std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::
 	one.rate = file.rate;
 	one.frames = inFrames;
 	std::vector<float> pcm = musx_resample(one, useRate, frames);
+	if (rt_deterministic() && useRate == rate) //as long as the game's, a TAS's timing stays
+	{
+		frames = std::min<size_t>(count, most);
+		pcm.resize(frames, 0.0f);
+	}
 	//as loud as the game's own
 	int16_t coefs[16];
 	for (int i = 0; i < 16; ++i) coefs[i] = (int16_t)(original[0xC + i * 2] << 8 | original[0xD + i * 2]);
@@ -202,6 +285,11 @@ void Put(Sample& sample, Place& place, const std::shared_ptr<Made>& made)
 	}
 	Write(place, place.wave, bytes);
 	Write(place, place.row, std::vector<uint8_t>(row.begin(), row.end()));
+	if (made)
+	{
+		std::lock_guard<std::mutex> lock(g_playedLock);
+		g_madeHeads[HeadKey(bytes.data())] = sample.hash;
+	}
 	if (!g_started)
 	{
 		std::copy(bytes.begin(), bytes.begin() + place.head.size(), place.head.begin());
@@ -270,6 +358,23 @@ void Update(bool wait)
 }
 
 } //namespace
+
+void install_samples_trace()
+{
+	orig_voice_start = ppc_hook("ge_voice_start", VoiceStart);
+	if (!orig_voice_start) return;
+	std::thread(ReadHeads).detach();
+}
+
+std::vector<uint32_t> samples_playing()
+{
+	std::vector<uint32_t> out;
+	const auto now = Clock::now();
+	std::lock_guard<std::mutex> lock(g_playedLock);
+	for (const auto& [hash, when] : g_played)
+		if (now - when < std::chrono::seconds(3)) out.push_back(hash);
+	return out;
+}
 
 void install_samples()
 {

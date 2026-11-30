@@ -987,6 +987,7 @@ end, loop's place), never by its header.
 | `musx_make` | a sound file as a stream: resampled to the stream's rate (windowed sinc), its channels mapped, as loud as the original (gated RMS, never clipping), IMA encoded, the header and loop set |
 | `musx_row_of`, `musx_row_set` | a bank row of a stream, and its length and loop set to a made stream's |
 | `install_samples`, `samples_frame` (`samples.cpp`) | a sample's places in every bank (its 0x28-byte row, flags 0x13, mono, its "NGCA" head in the wave data); a pack's file made a sample at the row's rate (lower until it fits the room the bank has for it, cut under 4000 Hz), as loud as the original; written over it on the disc and in loaded banks (rows by hash, samples by the head there now), not while a bank of it is read |
+| `VoiceStart` (hook on `ge_voice_start`, `samples.cpp`) | the sample a voice starts on, by its head's first 0x2C bytes against every bank's (read once by a thread): F3's "samples lately", `GE_TRACESOUND`'s `sound: sample` lines |
 | `dsp_coefs`, `dsp_encode`, `dsp_decode` | DSP ADPCM: 8 predictor pairs by k-means over each frame's least-squares pair, each frame's predictor and scale the least error through the decoder |
 | `sound_file_read` | `.wav` (8/16/24/32-bit PCM, float, extensible; the `smpl` chunk's loop), `.ogg` (its `LOOPSTART`/`LOOPLENGTH`), `.mp3`, `.flac` into floats |
 | `file_list_read`, `file_list_write`, `game_file_list`, `game_file_list_set` | the game's file lists (version 7), on the disc and the game's copy (shared with `mods.cpp`) |
@@ -1193,7 +1194,7 @@ Scripted input and memory tools (`debug.cpp`):
 | `*.dmw` in the project folder or `config/` | overlay | the watch list |
 | `build/crashes/` | crashdump | the dumps |
 | `build/scan.txt`, `build/scan-obj.txt`, `build/obj.txt` | debug | scan results |
-| `audiopacks/` (`audiopacks/.unzipped/` for the zips) | audiopacks | the audio packs, `pack.txt` in one (`about =`, `HASH volume V`, `HASH loudness off`) |
+| `audiopacks/` (`audiopacks/.unzipped/` for the zips) | audiopacks | the audio packs, `pack.txt` in one (`about =`, `volume =`, `HASH volume V`, `HASH loudness off`) |
 
 ## 7. The launcher
 

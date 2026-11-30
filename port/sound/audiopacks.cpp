@@ -15,6 +15,9 @@
 //they were. its length and loop are the soundbanks' rows for it (musx.cpp): those get the new
 //file's, on the disc for the banks still to load and in memory for the loaded ones
 //
+//in the deterministic mode (TAS) a stream keeps the game's length, cut or filled out with silence: a
+//line of speech the game waits for ends when it did
+//
 //a pack's file is made a stream on a thread of its own, the first time it's needed. a stream the
 //game read lately is still playing: it gets its new file once it stops
 //
@@ -24,6 +27,7 @@
 //
 //pack.txt in a pack, optional, lines of
 //    about = what the pack is
+//    volume = 0.8               every file of the pack that loud
 //    2D409E11 volume 0.5        that file half as loud as it is made by default (as loud as the game's)
 //    2D409E11 loudness off      that file as loud as it is, not matched to the game's
 //
@@ -120,9 +124,16 @@ void ReadPackText(Pack& pack)
 		line = Trimmed(line);
 		if (line.empty() || line[0] == '#') continue;
 		const size_t eq = line.find('=');
-		if (eq != std::string::npos && Lower(Trimmed(line.substr(0, eq))) == "about")
+		const std::string setting = eq == std::string::npos ? std::string() : Lower(Trimmed(line.substr(0, eq)));
+		if (setting == "about")
 		{
 			pack.about = Trimmed(line.substr(eq + 1));
+			continue;
+		}
+		if (setting == "volume") //every file of the pack
+		{
+			const float volume = std::clamp((float)std::atof(line.substr(eq + 1).c_str()), 0.0f, 8.0f);
+			for (Sound& sound : pack.sounds) sound.volume *= volume;
 			continue;
 		}
 		std::istringstream words(line);
@@ -219,7 +230,7 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 		if (*slot.level < 0.0) *slot.level = musx_level(*original, slot.stream);
 		level = *slot.level;
 	}
-	auto out = std::make_shared<std::vector<uint8_t>>(musx_make(*original, slot.stream, file, level, sound.volume, slot.bankRows.empty() ? slot.stream.samples : 0));
+	auto out = std::make_shared<std::vector<uint8_t>>(musx_make(*original, slot.stream, file, level, sound.volume, slot.bankRows.empty() || rt_deterministic() ? slot.stream.samples : 0));
 	if (out->size() > slot.room)
 	{
 		rt_log("goldeneye: audio pack %s: %s came out bigger than its room, the game's own plays", packName.c_str(), sound.path.c_str());
@@ -564,6 +575,7 @@ void install_audio_packs()
 		if (!disc_replace(list.bin.c_str(), { DiscPart{ {}, 0, 0, file_list_write(list.rows) } })) rt_log("goldeneye: audio packs: %s couldn't be replaced", list.bin.c_str());
 	}
 	g_started = true;
+	install_samples_trace(); //its thread reads the banks: not before the lists' files have moved
 	for (List& list : g_lists)
 	{
 		for (const ListRow& row : list.rows.rows)
@@ -626,6 +638,8 @@ void audio_packs_read(uint32_t request)
 		return;
 	}
 }
+
+std::vector<uint32_t> audio_samples_playing() { return samples_playing(); }
 
 std::vector<uint32_t> audio_streams_playing()
 {
