@@ -141,11 +141,13 @@ std::vector<float> Resample(const std::vector<float>& in, int channels, size_t f
 }
 
 //the file's channels made the stream's: a mono file in every channel, one in mono mixed down, a
-//stereo file in every pair of a stream of more (the music's layers), any other by turns
+//stereo file in every pair of a stream of more, a share each (the game plays the pairs together: the
+//layers of a level's music, the club's three), any other by turns
 std::vector<float> MapChannels(const std::vector<float>& in, int from, int to, size_t frames)
 {
 	if (from == to) return in;
 	std::vector<float> out(frames * to);
+	const float share = from == 2 && to > 2 ? 2.0f / to : 1.0f;
 	for (size_t f = 0; f < frames; ++f)
 	{
 		const float* src = &in[f * from];
@@ -157,8 +159,20 @@ std::vector<float> MapChannels(const std::vector<float>& in, int from, int to, s
 			dst[0] = sum / from;
 			continue;
 		}
-		for (int c = 0; c < to; ++c) dst[c] = src[c % from];
+		for (int c = 0; c < to; ++c) dst[c] = src[c % from] * share;
 	}
+	return out;
+}
+
+//what's heard of a stream: its pairs played together, left on left and right on right
+std::vector<float> Mixed(const std::vector<float>& in, int channels, int& outChannels)
+{
+	outChannels = std::min(channels, 2);
+	if (channels <= 2) return in;
+	const size_t frames = in.size() / channels;
+	std::vector<float> out(frames * 2, 0.0f);
+	for (size_t f = 0; f < frames; ++f)
+		for (int c = 0; c < channels; ++c) out[f * 2 + (c & 1)] += in[f * channels + c];
 	return out;
 }
 
@@ -184,6 +198,11 @@ double GatedRms(const float* samples, size_t count, uint32_t rate, int channels)
 }
 
 } //namespace
+
+std::vector<float> musx_resample(const SoundFile& file, uint32_t rate, size_t frames)
+{
+	return Resample(file.samples, file.channels, file.frames, file.rate, rate, frames);
+}
 
 bool musx_read(const std::vector<uint8_t>& file, MusxStream& out)
 {
@@ -229,17 +248,19 @@ size_t musx_frames(const MusxStream& stream, const SoundFile& file)
 
 double musx_level(const std::vector<uint8_t>& file, const MusxStream& stream)
 {
-	if (stream.codec != kImaCodec) return 0.0;
-	const size_t blocks = std::min<size_t>(stream.dataSize, file.size() - kHead) / kBlock;
-	std::vector<float> samples(blocks * kBlockSamples);
+	if (stream.codec != kImaCodec || file.size() <= kHead) return 0.0;
+	const size_t blocks = std::min<size_t>(stream.dataSize, file.size() - kHead) / kBlock / stream.channels;
+	std::vector<float> samples(blocks * kBlockSamples * stream.channels);
 	int16_t pcm[kBlockSamples];
-	//a channel's blocks after the other: the order doesn't matter to the level
 	for (size_t b = 0; b < blocks; ++b)
-	{
-		DecodeBlock(&file[kHead + b * kBlock], pcm);
-		for (uint32_t i = 0; i < kBlockSamples; ++i) samples[b * kBlockSamples + i] = pcm[i] / 32768.0f;
-	}
-	return GatedRms(samples.data(), samples.size(), stream.rate, 1);
+		for (int c = 0; c < stream.channels; ++c)
+		{
+			DecodeBlock(&file[kHead + (b * stream.channels + c) * kBlock], pcm);
+			for (uint32_t i = 0; i < kBlockSamples; ++i) samples[(b * kBlockSamples + i) * stream.channels + c] = pcm[i] / 32768.0f;
+		}
+	int mixChannels = 0;
+	const std::vector<float> mix = Mixed(samples, stream.channels, mixChannels);
+	return GatedRms(mix.data(), mix.size(), stream.rate, mixChannels);
 }
 
 std::vector<uint8_t> musx_make(const std::vector<uint8_t>& original, const MusxStream& stream, const SoundFile& file, double level, float volume, size_t frames)
@@ -252,7 +273,9 @@ std::vector<uint8_t> musx_make(const std::vector<uint8_t>& original, const MusxS
 	mapped.resize(outFrames * stream.channels, 0.0f); //cut, or silence after it
 	//as loud as the original, never clipping
 	float gain = volume;
-	const double own = GatedRms(mapped.data(), mapped.size(), stream.rate, stream.channels);
+	int mixChannels = 0;
+	const std::vector<float> mix = Mixed(mapped, stream.channels, mixChannels);
+	const double own = GatedRms(mix.data(), mix.size(), stream.rate, mixChannels);
 	if (level > 0.0 && own > 0.0) gain *= (float)(level / own);
 	float peak = 0.0f;
 	for (float s : mapped) peak = std::max(peak, std::fabs(s));

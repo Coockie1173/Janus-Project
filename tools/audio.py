@@ -4,6 +4,8 @@
 #    python3 tools/audio.py list [--loops] [--pack COM|USA|FRE|SPA]
 #    python3 tools/audio.py export OUT_DIR [HASH ...] [--loops] [--pack ...]
 #    python3 tools/audio.py decode FILE.sfx OUT.wav          #a stream file on its own
+#    python3 tools/audio.py samples [OUT_DIR] [HASH ...] [--pack ...]  #the soundbanks' samples (the sound
+#                                 effects), listed by bank, exported as OUT_DIR/BANK/HASH.wav
 #
 #a stream is a MUSX file (version 10, WII_): its header at 0x40 (DAT8, little endian)
 #  +0x04 data size  +0x08 channels  +0x0C rate  +0x10 codec (1 IMA)  +0x14 2 once, 3 looped
@@ -79,6 +81,46 @@ def decode(d, h):
     return [p[:n] for p in out]
 
 
+#a soundbank: MUSX, SBNK at 0x800, its wave data from SBNK +0x50 (in the file). a sample's row in its
+#head, 0x24 bytes big endian: hash (2DAxxxxx), samples, three zeros, loop (-1), rate << 16 | flags (0x13)
+#<< 8 | channels, where in the wave data, size. a sample: "NGCA", +0xC 16 predictor coefficients, DSP ADPCM
+#frames from +0x40 (8 bytes for 14 samples)
+def bank_samples(d):
+    if d[:4] != b'MUSX' or d[0x800:0x804] != b'SBNK':
+        return
+    be = lambda o: struct.unpack('>I', d[o:o + 4])[0]
+    waves = be(0x850)
+    for o in range(0x800, waves - 0x24, 4):
+        h = be(o)
+        if h >> 20 != 0x2DA or be(o + 8) or be(o + 12) or be(o + 16):
+            continue
+        rate, flags, ch = be(o + 0x18) >> 16, be(o + 0x18) >> 8 & 0xFF, be(o + 0x18) & 0xFF
+        if flags != 0x13 or ch != 1:
+            continue
+        at = waves + be(o + 0x1C)
+        if d[at:at + 4] != b'NGCA':
+            continue
+        yield h, be(o + 4), rate, be(o + 0x14) != 0xFFFFFFFF, d[at:at + be(o + 0x20)]
+
+
+def decode_dsp(sample, count):
+    coefs = struct.unpack('>16h', sample[0xC:0x2C])
+    out, h1, h2 = [], 0, 0
+    for i in range(count):
+        frame = 0x40 + i // 14 * 8
+        ps = sample[frame]
+        k = i % 14
+        b = sample[frame + 1 + k // 2]
+        n = b & 15 if k & 1 else b >> 4
+        if n >= 8:
+            n -= 16
+        c1, c2 = coefs[(ps >> 4 & 7) * 2], coefs[(ps >> 4 & 7) * 2 + 1]
+        v = max(-32768, min(32767, (n << (ps & 15)) + ((1024 + c1 * h1 + c2 * h2) >> 11)))
+        h2, h1 = h1, v
+        out.append(v)
+    return out
+
+
 def write_wav(path, chans, rate):
     with wave.open(path, 'wb') as w:
         w.setnchannels(len(chans))
@@ -109,7 +151,7 @@ def streams(packs):
 
 def main():
     ap = argparse.ArgumentParser(description='the game\'s sound streams')
-    ap.add_argument('what', choices=['list', 'export', 'decode'])
+    ap.add_argument('what', choices=['list', 'export', 'decode', 'samples'])
     ap.add_argument('rest', nargs='*')
     ap.add_argument('--loops', action='store_true', help='only the looped ones (the music, mostly)')
     ap.add_argument('--pack', action='append', help='COM (music, effects), USA, FRE, SPA (speech)')
@@ -121,6 +163,28 @@ def main():
         if not info:
             sys.exit('not a stream')
         write_wav(a.rest[1], decode(d, info), info['rate'])
+        return
+    if a.what == 'samples':
+        out = a.rest[0] if a.rest else None
+        wanted = {int(x, 16) for x in a.rest[1:]}
+        for pack in a.pack or ['COM', 'USA']:
+            path = os.path.join(FILES, 'File_%s.bin' % pack)
+            if not os.path.exists(path):
+                continue
+            data = open(os.path.join(FILES, 'File_%s.000' % pack), 'rb')
+            for h, size, place, name in read_list(path):
+                if h >> 20 != 0x2D5:
+                    continue
+                data.seek(place)
+                d = data.read(size)
+                bank = name.split('\\')[-1].replace('.sfx', '') or '%08X' % h
+                for sh, count, rate, loops, sample in bank_samples(d):
+                    if wanted and sh not in wanted:
+                        continue
+                    print('%08X %s %5d Hz %6.2f s%s' % (sh, bank, rate, count / rate, ' loops' if loops else ''))
+                    if out:
+                        os.makedirs(os.path.join(out, bank), exist_ok=True)
+                        write_wav(os.path.join(out, bank, '%08X.wav' % sh), [decode_dsp(sample, count)], rate)
         return
     out = a.rest[0] if a.what == 'export' else None
     wanted = {int(x, 16) for x in a.rest[1:]} if out else set()

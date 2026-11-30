@@ -31,7 +31,7 @@
 //GE_AUDIOPACKS_OFF=a/b the packs that are off (the menu saves LAUNCH_AUDIOPACKSOFF)
 //GE_TRACESOUND=1 logs every stream that starts, with its hash
 //GE_AUDIOPACKS_DUMP=DIR writes every stream made to DIR/HASH.sfx (tools/audio.py decode reads one)
-#include "ge.h"
+#include "sound/audiopacks.h"
 #include "disc.h"
 #include <algorithm>
 #include <array>
@@ -48,14 +48,18 @@
 #include <set>
 #include <sstream>
 
-namespace ge
+namespace ge::audio
 {
+
+std::vector<Pack> g_packs;
+std::vector<List> g_lists;
+bool g_started = false;
+bool g_trace = std::getenv("GE_TRACESOUND") != nullptr;
+
 namespace
 {
 
 const uint64_t kSector = 0x800;
-const uint32_t kHead = 0x800;
-const uint32_t kStreamHashes = 0x2D400000, kHashKind = 0xFFF00000;
 const uint32_t kRequestFile = 0x8, kRequestPlace = 0x120, kRequestPathLength = 0x20;
 const double kPlaying = 3.0; //seconds after its last read a stream is taken to have stopped, at least
 const double kPiece = 0x20000; //what the file system reads of a playing stream at a time (0x40000 as it starts)
@@ -63,32 +67,6 @@ const char* const kUnzipped = ".unzipped";
 const char* const kPackText = "pack.txt";
 //the lists of the sound: the one every language has, then the languages' (only the ones the disc has count)
 const char* const kLists[] = { "File_COM", "File_USA", "File_FRE", "File_SPA", "File_ENG", "File_GER", "File_ITA", "File_DUT" };
-
-using Clock = std::chrono::steady_clock;
-using Bytes = std::shared_ptr<std::vector<uint8_t>>;
-
-struct Sound
-{
-	std::string path;
-	uint32_t hash{};
-	float volume{ 1.0f };
-	bool matchLevel{ true };
-};
-
-struct Pack
-{
-	std::string name, folder, about;
-	std::vector<Sound> sounds;
-	bool on{ true };
-};
-
-struct List
-{
-	std::string bin, data; //File_COM.bin, File_COM.000
-	FileList rows;
-	uint64_t dataSize{};
-	std::vector<std::pair<uint32_t, uint32_t>> starts; //every row's place and hash, by place, for the reads
-};
 
 //a replaced sound in one list: its place behind the .000 and what is in it
 struct Slot
@@ -108,20 +86,10 @@ struct Slot
 	std::vector<BankRow> bankRows; //the soundbanks' rows the game plays it by: their place in their .000 and the disc's bytes
 };
 
-std::vector<Pack> g_packs;
-std::vector<List> g_lists;
 std::vector<std::unique_ptr<Slot>> g_slots;
 std::mutex g_readLock;
-struct Read { Clock::time_point last; double window{}; }; //when the game last read a stream, and how long it plays on after that at most
+struct Read { Clock::time_point last; double window{}; }; //when the game last read a file, and how long a stream plays on after that at most
 std::map<uint32_t, Read> g_reads; //by hash
-bool g_started = false; //the lists on the disc have been written, the game reads them
-bool g_trace = std::getenv("GE_TRACESOUND") != nullptr;
-
-std::string Lower(std::string text)
-{
-	std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-	return text;
-}
 
 std::string Trimmed(const std::string& text)
 {
@@ -129,7 +97,7 @@ std::string Trimmed(const std::string& text)
 	return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
 }
 
-//the last 8 hex digits in a row in a name that make a stream's hash, 0 for none
+//the last 8 hex digits in a row in a name that make a stream's or a bank sample's hash, 0 for none
 uint32_t HashIn(const std::string& name)
 {
 	uint32_t found = 0;
@@ -139,7 +107,7 @@ uint32_t HashIn(const std::string& name)
 		const std::string digits = name.substr(i, 8);
 		if (digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
 		const uint32_t hash = (uint32_t)std::strtoul(digits.c_str(), nullptr, 16);
-		if ((hash & kHashKind) == kStreamHashes) found = hash;
+		if ((hash & kHashKind) == kStreamHashes || (hash & kHashKind) == kSampleHashes) found = hash;
 	}
 	return found;
 }
@@ -224,13 +192,6 @@ void FindPacks()
 	for (Pack& pack : g_packs) pack.on = off.find("/" + Lower(pack.name) + "/") == std::string::npos;
 }
 
-//the pack whose file a slot should have now: the first that's on and has one, -1 the disc's
-int Wanted(const Slot& slot)
-{
-	for (size_t p = 0; p < g_packs.size(); ++p)
-		if (g_packs[p].on && slot.sounds[p] >= 0) return (int)p;
-	return -1;
-}
 
 Bytes DiscBytes(const Slot& slot)
 {
@@ -283,25 +244,14 @@ bool Playing(uint32_t hash)
 	return it != g_reads.end() && Clock::now() - it->second.last < std::chrono::duration<double>(it->second.window);
 }
 
-//a loaded soundbank's row for the stream (MEM1, MEM2): the hash, the three zeros, its rate and channels
+//a loaded soundbank's row for the stream: the hash, the three zeros, its rate and channels
 void PatchLoadedRows(const Slot& slot, const uint8_t* newRow)
 {
-	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
 	const uint32_t rate = (uint32_t)slot.stream.rate << 16 | (uint32_t)slot.stream.channels;
-	int patched = 0;
-	for (const auto& area : areas)
-	{
-		const uint8_t* m = PPC_MEM(area[0]);
-		for (uint32_t at = 0; at + kMusxRowSize <= area[1]; at += 4)
-		{
-			if (m[at] != uint8_t(slot.hash >> 24) || ld32r(area[0] + at) != slot.hash) continue;
-			const uint32_t a = area[0] + at;
-			if (ld32r(a + 8) || ld32r(a + 0xC) || ld32r(a + 0x10) || (ld32r(a + 0x18) & 0xFFFF00FFu) != rate) continue;
-			for (uint32_t k = 4; k < kMusxRowSize; k += 4) st32(a + k, (uint32_t)newRow[k] << 24 | newRow[k + 1] << 16 | newRow[k + 2] << 8 | newRow[k + 3]);
-			++patched;
-		}
-	}
-	if (g_trace && patched) rt_log("goldeneye: audio packs: %08X: %d loaded soundbank row(s) changed", slot.hash, patched);
+	const auto rows = FindInMemory(slot.hash, [&](uint32_t a) { return !ld32r(a + 8) && !ld32r(a + 0xC) && !ld32r(a + 0x10) && (ld32r(a + 0x18) & 0xFFFF00FFu) == rate; });
+	for (uint32_t a : rows)
+		for (uint32_t k = 4; k < kMusxRowSize; k += 4) st32(a + k, Be32(newRow + k));
+	if (g_trace && !rows.empty()) rt_log("goldeneye: audio packs: %08X: %zu loaded soundbank row(s) changed", slot.hash, rows.size());
 }
 
 //the soundbanks' rows say the stream's length and loop: on the disc for the banks to come, in memory for the loaded ones
@@ -359,7 +309,7 @@ void Update(bool wait)
 	for (auto& pSlot : g_slots)
 	{
 		Slot& slot = *pSlot;
-		int want = Wanted(slot);
+		int want = Wanted(slot.sounds);
 		if (want >= 0 && want == slot.failed) want = -1;
 		if (slot.making >= 0 && slot.making != want)
 		{
@@ -414,47 +364,31 @@ void ReadLists()
 	}
 }
 
-//the soundbanks' rows for the slots' streams: every bank (2D5xxxxx, MUSX and SBNK) of every list,
-//its head up to its wave data. a row in a bank of the slot's own list goes with it, one in another
-//list's with the slot of that hash in the first list that has it
+//the soundbanks' rows for the slots' streams. a row in a bank of the slot's own list goes with it,
+//one in another list's with the slot of that hash in the first list that has it
 void FindBankRows()
 {
-	const uint32_t kBanks = 0x2D500000, kBankMagic = 0x53424E4B, kWaveStart = 0x50; //"SBNK", where its wave data starts
 	std::map<uint32_t, std::vector<Slot*>> byHash;
 	for (auto& pSlot : g_slots) byHash[pSlot->hash].push_back(pSlot.get());
-	for (size_t l = 0; l < g_lists.size(); ++l)
+	if (byHash.empty()) return;
+	ForEachBank([&](const Bank& bank)
 	{
-		uint64_t data = 0;
-		if (!disc_file(g_lists[l].data.c_str(), &data, nullptr)) continue;
-		for (const ListRow& row : g_lists[l].rows.rows)
+		for (uint32_t at = kHead; at + kMusxRowSize <= bank.waves; at += 4)
 		{
-			if ((row.hash & kHashKind) != kBanks || row.places.empty() || row.size < kHead + 0x60) continue;
-			const uint32_t place = row.places[0].first;
-			std::vector<uint8_t> head(kHead + 0x60);
-			disc_read(data + place, head.data(), head.size());
-			const uint8_t* b = &head[kHead];
-			if (std::memcmp(head.data(), "MUSX", 4) || ((uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]) != kBankMagic) continue;
-			const uint32_t waves = (uint32_t)b[kWaveStart] << 24 | b[kWaveStart + 1] << 16 | b[kWaveStart + 2] << 8 | b[kWaveStart + 3];
-			if (waves <= kHead || waves > row.size) continue;
-			std::vector<uint8_t> bank(waves);
-			disc_read(data + place, bank.data(), bank.size());
-			for (uint32_t at = kHead; at + kMusxRowSize <= waves; at += 4)
-			{
-				const uint32_t hash = (uint32_t)bank[at] << 24 | bank[at + 1] << 16 | bank[at + 2] << 8 | bank[at + 3];
-				const auto slots = byHash.find(hash);
-				if (slots == byHash.end()) continue;
-				Slot* pSlot = slots->second[0];
-				for (Slot* pOne : slots->second)
-					if (pOne->list == l) pSlot = pOne;
-				if (!musx_row_of(&bank[at], hash, pSlot->stream)) continue;
-				Slot::BankRow found;
-				found.list = l;
-				found.place = place + at;
-				std::copy(&bank[at], &bank[at] + kMusxRowSize, found.disc.begin());
-				pSlot->bankRows.push_back(found);
-			}
+			const uint32_t hash = Be32(&bank.head[at]);
+			const auto slots = byHash.find(hash);
+			if (slots == byHash.end()) continue;
+			Slot* pSlot = slots->second[0];
+			for (Slot* pOne : slots->second)
+				if (pOne->list == bank.list) pSlot = pOne;
+			if (!musx_row_of(&bank.head[at], hash, pSlot->stream)) continue;
+			Slot::BankRow found;
+			found.list = bank.list;
+			found.place = bank.place + at;
+			std::copy(&bank.head[at], &bank.head[at] + kMusxRowSize, found.disc.begin());
+			pSlot->bankRows.push_back(found);
 		}
-	}
+	});
 	for (const auto& pSlot : g_slots)
 		if (pSlot->bankRows.empty()) rt_log("goldeneye: audio packs: no soundbank plays %08X, its file stays as long as the game's", pSlot->hash);
 }
@@ -469,6 +403,7 @@ void MakeSlots()
 		for (size_t s = 0; s < pack.sounds.size(); ++s)
 		{
 			const Sound& sound = pack.sounds[s];
+			if ((sound.hash & kHashKind) != kStreamHashes) continue; //a bank's sample (samples.cpp)
 			SoundFile head;
 			if (!sound_file_read(sound.path, head, false))
 			{
@@ -548,12 +483,79 @@ void MakeSlots()
 
 } //namespace
 
+std::string Lower(std::string text)
+{
+	std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+	return text;
+}
+
+int Wanted(const std::vector<int>& sounds)
+{
+	for (size_t p = 0; p < g_packs.size() && p < sounds.size(); ++p)
+		if (g_packs[p].on && sounds[p] >= 0) return (int)p;
+	return -1;
+}
+
+void ForEachBank(const std::function<void(const Bank&)>& each)
+{
+	const uint32_t kBankMagic = 0x53424E4B, kWaveStart = 0x50; //"SBNK", where its wave data starts
+	for (size_t l = 0; l < g_lists.size(); ++l)
+	{
+		uint64_t data = 0;
+		if (!disc_file(g_lists[l].data.c_str(), &data, nullptr)) continue;
+		for (const ListRow& row : g_lists[l].rows.rows)
+		{
+			if ((row.hash & kHashKind) != kBankHashes || row.places.empty() || row.size < kHead + 0x60) continue;
+			Bank bank;
+			bank.list = l;
+			bank.hash = row.hash;
+			bank.place = row.places[0].first;
+			std::vector<uint8_t> first(kHead + 0x60);
+			disc_read(data + bank.place, first.data(), first.size());
+			if (std::memcmp(first.data(), "MUSX", 4) || Be32(&first[kHead]) != kBankMagic) continue;
+			bank.waves = Be32(&first[kHead + kWaveStart]);
+			if (bank.waves <= kHead || bank.waves > row.size) continue;
+			bank.head.resize(bank.waves);
+			disc_read(data + bank.place, bank.head.data(), bank.head.size());
+			each(bank);
+		}
+	}
+}
+
+double SinceRead(uint32_t hash)
+{
+	std::lock_guard<std::mutex> lock(g_readLock);
+	const auto it = g_reads.find(hash);
+	return it == g_reads.end() ? 1e9 : std::chrono::duration<double>(Clock::now() - it->second.last).count();
+}
+
+std::vector<uint32_t> FindInMemory(uint32_t hash, const std::function<bool(uint32_t)>& test)
+{
+	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
+	std::vector<uint32_t> found;
+	for (const auto& area : areas)
+	{
+		const uint8_t* m = PPC_MEM(area[0]);
+		for (uint32_t at = 0; at + 0x40 <= area[1]; at += 4)
+			if (m[at] == uint8_t(hash >> 24) && ld32r(area[0] + at) == hash && test(area[0] + at)) found.push_back(area[0] + at);
+	}
+	return found;
+}
+
+} //namespace ge::audio
+
+namespace ge
+{
+
+using namespace audio;
+
 void install_audio_packs()
 {
 	ReadLists();
 	FindPacks();
 	const auto start = Clock::now();
 	if (!g_packs.empty()) MakeSlots();
+	if (!g_packs.empty()) install_samples();
 	//the files of the packs that are on, made before the game starts (it reads the lists first thing)
 	Update(true);
 	for (List& list : g_lists)
@@ -574,13 +576,16 @@ void install_audio_packs()
 	if (g_packs.empty()) return;
 	int on = 0;
 	for (const Pack& pack : g_packs) on += pack.on;
-	rt_log("goldeneye: audio packs: %zu, %d on, %zu sound(s) they replace, ready in %.2f s", g_packs.size(), on, g_slots.size(), std::chrono::duration<double>(Clock::now() - start).count());
+	int samples = 0;
+	for (size_t p = 0; p < g_packs.size(); ++p) samples += samples_of((int)p);
+	rt_log("goldeneye: audio packs: %zu, %d on, %zu stream(s) and %d sample(s) they replace, ready in %.2f s", g_packs.size(), on, g_slots.size(), samples, std::chrono::duration<double>(Clock::now() - start).count());
 }
 
 void audio_packs_frame()
 {
-	if (g_slots.empty()) return;
+	if (g_packs.empty()) return;
 	Update(false);
+	samples_frame();
 }
 
 void audio_packs_read(uint32_t request)
@@ -594,26 +599,29 @@ void audio_packs_read(uint32_t request)
 		if (Lower(list.data) != file) continue;
 		const uint32_t place = ld32(request + kRequestPlace);
 		const auto [start, hash] = StartAt(list, place);
-		if ((hash & kHashKind) != kStreamHashes) return;
+		if (!hash) return;
 		const auto now = Clock::now();
 		std::lock_guard<std::mutex> lock(g_readLock);
 		Read& read = g_reads[hash];
 		if (read.window == 0.0)
 		{
-			//a piece at 4 bits a sample: how long the stream plays on it
-			std::vector<uint8_t> head(kHead);
-			uint64_t at = 0;
-			MusxStream stream;
-			disc_file(list.data.c_str(), &at, nullptr);
-			disc_read(at + start, head.data(), head.size());
-			read.window = musx_read(head, stream) ? std::max(kPlaying, 1.5 * kPiece / (stream.rate * stream.channels / 2.0)) : kPlaying;
+			read.window = kPlaying;
+			if ((hash & kHashKind) == kStreamHashes)
+			{
+				//a piece at 4 bits a sample: how long the stream plays on it
+				std::vector<uint8_t> head(kHead);
+				uint64_t at = 0;
+				MusxStream stream;
+				disc_file(list.data.c_str(), &at, nullptr);
+				disc_read(at + start, head.data(), head.size());
+				if (musx_read(head, stream)) read.window = std::max(kPlaying, 1.5 * kPiece / (stream.rate * stream.channels / 2.0));
+			}
 		}
-		const bool starts = place == start + kHead; //it's read from its data on, the header is never read
 		read.last = now;
-		if (starts && g_trace)
+		if ((hash & kHashKind) == kStreamHashes && place == start + kHead && g_trace) //it's read from its data on, the header is never read
 		{
 			const bool replaced = std::any_of(g_slots.begin(), g_slots.end(), [&](const std::unique_ptr<Slot>& s) { return s->hash == hash && s->shown >= 0; });
-			rt_log("sound: stream %08X starts at %X (%s), frame %u%s", hash, place - start, list.data.c_str(), ld32(kFrameCount), replaced ? ", an audio pack's" : "");
+			rt_log("sound: stream %08X starts (%s), frame %u%s", hash, list.data.c_str(), ld32(kFrameCount), replaced ? ", an audio pack's" : "");
 		}
 		return;
 	}
@@ -625,7 +633,7 @@ std::vector<uint32_t> audio_streams_playing()
 	const auto now = Clock::now();
 	std::lock_guard<std::mutex> lock(g_readLock);
 	for (const auto& [hash, read] : g_reads)
-		if (now - read.last < std::chrono::duration<double>(read.window)) out.push_back(hash);
+		if ((hash & kHashKind) == kStreamHashes && now - read.last < std::chrono::duration<double>(read.window)) out.push_back(hash);
 	return out;
 }
 
@@ -637,6 +645,7 @@ void set_audio_pack_on(int pack, bool on)
 	if (pack < 0 || pack >= (int)g_packs.size()) return;
 	g_packs[pack].on = on;
 	for (auto& pSlot : g_slots) pSlot->failed = -2;
+	samples_changed();
 }
 
 std::string audio_pack_about(int pack)
@@ -653,6 +662,7 @@ std::string audio_pack_about(int pack)
 			if (g_packs[other].on && pSlot->sounds[other] >= 0) { ++before; break; }
 	}
 	std::string about = p.about.empty() ? std::string() : p.about + " ";
+	sounds += samples_of(pack);
 	about += "Replaces " + std::to_string(sounds) + " of the game's sounds.";
 	if (before) about += " " + std::to_string(before) + " of them a pack before it by name has too, and plays.";
 	return about;
