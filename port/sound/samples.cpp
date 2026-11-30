@@ -267,8 +267,58 @@ void Write(const Place& place, uint32_t at, const std::vector<uint8_t>& bytes)
 		rt_log("goldeneye: audio packs: a soundbank's sample couldn't be changed");
 }
 
-//a place gets bytes (a pack's sample, or the disc's: made null) on the disc and in any loaded bank
-void Put(Sample& sample, Place& place, const std::shared_ptr<Made>& made)
+//what a loaded bank of a place's gets: its row (found by the hash, the three zeros and the flags) and
+//its sample (found by the head it has now)
+struct Change
+{
+	uint32_t hash{}, flagsChannels{};
+	std::array<uint8_t, kMusxRowSize> row{};
+	std::array<uint8_t, kHeadKey> oldHead{};
+	std::vector<uint8_t> bytes;
+};
+
+//one pass over MEM1 and MEM2 for every change of a frame
+void PatchMemory(const std::vector<Change>& changes)
+{
+	const uint32_t kMagic = 0x4E474341; //"NGCA"
+	std::unordered_map<uint32_t, std::vector<const Change*>> byHash;
+	std::unordered_map<uint64_t, const Change*> byHead;
+	for (const Change& change : changes)
+	{
+		byHash[change.hash].push_back(&change);
+		byHead[HeadKey(change.oldHead.data())] = &change;
+	}
+	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
+	const auto start = Clock::now();
+	size_t rows = 0, samples = 0;
+	for (const auto& area : areas)
+		for (uint32_t at = 0; at + 0x40 <= area[1]; at += 4)
+		{
+			const uint32_t a = area[0] + at, word = ld32r(a);
+			if (word == kMagic)
+			{
+				const auto it = byHead.find(HeadKey(PPC_MEM(a)));
+				if (it == byHead.end() || at + it->second->bytes.size() > area[1]) continue;
+				std::memcpy(PPC_MEM(a), it->second->bytes.data(), it->second->bytes.size());
+				at += (uint32_t)it->second->bytes.size() / 4 * 4 - 4;
+				++samples;
+				continue;
+			}
+			if ((word & kHashKind) != kSampleHashes) continue;
+			const auto it = byHash.find(word);
+			if (it == byHash.end() || ld32r(a + 8) || ld32r(a + 0xC) || ld32r(a + 0x10)) continue;
+			//every place of a hash gets the same length, loop, rate and size. +0x1C is the sample's
+			//address once the bank is loaded: it stays
+			const Change* pChange = it->second[0];
+			if ((ld32r(a + 0x18) & 0xFFFF) != pChange->flagsChannels) continue;
+			for (uint32_t k : { 0x4u, 0x14u, 0x18u, 0x20u }) st32(a + k, Be32(pChange->row.data() + k));
+			++rows;
+		}
+	if (g_trace) rt_log("goldeneye: audio packs: %zu sample(s) changed: %zu loaded row(s), %zu loaded sample(s), in %.1f ms", changes.size(), rows, samples, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+}
+
+//a place gets bytes (a pack's sample, or the disc's: made null) on the disc, and a change for the loaded banks
+void Put(Sample& sample, Place& place, const std::shared_ptr<Made>& made, std::vector<Change>& changes)
 {
 	const uint32_t room = RowSize(place.discRow.data());
 	if (place.discBytes.empty()) place.discBytes = DiscRead(place, place.wave, room);
@@ -290,20 +340,17 @@ void Put(Sample& sample, Place& place, const std::shared_ptr<Made>& made)
 		std::lock_guard<std::mutex> lock(g_playedLock);
 		g_madeHeads[HeadKey(bytes.data())] = sample.hash;
 	}
-	if (!g_started)
+	if (g_started)
 	{
-		std::copy(bytes.begin(), bytes.begin() + place.head.size(), place.head.begin());
-		return;
+		Change change;
+		change.hash = sample.hash;
+		change.flagsChannels = Be32(place.discRow.data() + 0x18) & 0xFFFF;
+		change.row = row;
+		std::copy(place.head.begin(), place.head.begin() + kHeadKey, change.oldHead.begin());
+		change.bytes = bytes;
+		changes.push_back(std::move(change));
 	}
-	//the loaded banks: their rows by the hash, the three zeros and the flags, their samples by the head they have now
-	const uint32_t flagsChannels = Be32(place.discRow.data() + 0x18) & 0xFFFF;
-	const auto rows = FindInMemory(sample.hash, [&](uint32_t a) { return !ld32r(a + 8) && !ld32r(a + 0xC) && !ld32r(a + 0x10) && (ld32r(a + 0x18) & 0xFFFF) == flagsChannels && ld32r(a + 0x1C) == Be32(place.discRow.data() + 0x1C); });
-	for (uint32_t a : rows)
-		for (uint32_t k = 4; k < kMusxRowSize; k += 4) st32(a + k, Be32(row.data() + k));
-	const auto heads = FindInMemory(Be32(place.head.data()), [&](uint32_t a) { return !std::memcmp(PPC_MEM(a), place.head.data(), place.head.size()); });
-	for (uint32_t a : heads) std::memcpy(PPC_MEM(a), bytes.data(), bytes.size());
 	std::copy(bytes.begin(), bytes.begin() + place.head.size(), place.head.begin());
-	if (g_trace) rt_log("goldeneye: audio packs: sample %08X: %zu loaded row(s), %zu loaded sample(s) changed", sample.hash, rows.size(), heads.size());
 }
 
 bool BankReading(const Sample& sample)
@@ -315,6 +362,7 @@ bool BankReading(const Sample& sample)
 
 void Update(bool wait)
 {
+	std::vector<Change> changes;
 	if (wait) //every one started first, so they're made side by side
 	{
 		Update(false);
@@ -352,9 +400,10 @@ void Update(bool wait)
 			sample.making = -2;
 			if (!made) sample.failed = want;
 		}
-		for (Place& place : sample.places) Put(sample, place, made);
+		for (Place& place : sample.places) Put(sample, place, made, changes);
 		sample.shown = made ? want : -1;
 	}
+	if (!changes.empty()) PatchMemory(changes);
 }
 
 } //namespace

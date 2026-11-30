@@ -57,8 +57,6 @@ int Wanted(const std::vector<int>& sounds);
 struct Bank { size_t list{}; uint32_t hash{}, place{}, waves{}; std::vector<uint8_t> head; };
 void ForEachBank(const std::function<void(const Bank&)>& each);
 double SinceRead(uint32_t hash); //seconds since the game last read a file of the hash, a lot for never
-//every word of MEM1 and MEM2 that is hash, for the rows of loaded banks: each address the test takes
-std::vector<uint32_t> FindInMemory(uint32_t hash, const std::function<bool(uint32_t)>& test);
 
 //samples.cpp
 void install_samples(); //after the packs and lists, before the lists are written

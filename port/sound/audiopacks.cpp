@@ -255,21 +255,32 @@ bool Playing(uint32_t hash)
 	return it != g_reads.end() && Clock::now() - it->second.last < std::chrono::duration<double>(it->second.window);
 }
 
-//a loaded soundbank's row for the stream: the hash, the three zeros, its rate and channels
-void PatchLoadedRows(const Slot& slot, const uint8_t* newRow)
+//a loaded soundbank's row for a stream, found by the hash, the three zeros, its rate and channels
+struct RowChange { uint32_t rateChannels{}; std::array<uint8_t, kMusxRowSize> row{}; };
+
+//one pass over MEM1 and MEM2 for every stream that changed in a frame
+void PatchLoadedRows(const std::map<uint32_t, RowChange>& changes)
 {
-	const uint32_t rate = (uint32_t)slot.stream.rate << 16 | (uint32_t)slot.stream.channels;
-	const auto rows = FindInMemory(slot.hash, [&](uint32_t a) { return !ld32r(a + 8) && !ld32r(a + 0xC) && !ld32r(a + 0x10) && (ld32r(a + 0x18) & 0xFFFF00FFu) == rate; });
-	for (uint32_t a : rows)
-		for (uint32_t k = 4; k < kMusxRowSize; k += 4) st32(a + k, Be32(newRow + k));
-	if (g_trace && !rows.empty()) rt_log("goldeneye: audio packs: %08X: %zu loaded soundbank row(s) changed", slot.hash, rows.size());
+	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
+	size_t patched = 0;
+	for (const auto& area : areas)
+		for (uint32_t at = 0; at + kMusxRowSize <= area[1]; at += 4)
+		{
+			const uint32_t a = area[0] + at, word = ld32r(a);
+			if ((word & kHashKind) != kStreamHashes) continue;
+			const auto it = changes.find(word);
+			if (it == changes.end() || ld32r(a + 8) || ld32r(a + 0xC) || ld32r(a + 0x10) || (ld32r(a + 0x18) & 0xFFFF00FFu) != it->second.rateChannels) continue;
+			for (uint32_t k = 4; k < kMusxRowSize; k += 4) st32(a + k, Be32(it->second.row.data() + k));
+			++patched;
+		}
+	if (g_trace) rt_log("goldeneye: audio packs: %zu stream(s) changed, %zu loaded soundbank row(s)", changes.size(), patched);
 }
 
-//the soundbanks' rows say the stream's length and loop: on the disc for the banks to come, in memory for the loaded ones
-void PutBankRows(const Slot& slot, const MusxStream& stream)
+//the soundbanks' rows say the stream's length and loop: on the disc for the banks to come, and a change for the loaded ones
+void PutBankRows(const Slot& slot, const MusxStream& stream, std::map<uint32_t, RowChange>& changes)
 {
 	if (slot.bankRows.empty()) return;
-	std::array<uint8_t, kMusxRowSize> row = slot.bankRows[0].disc;
+	std::array<uint8_t, kMusxRowSize> row{};
 	for (const Slot::BankRow& bank : slot.bankRows)
 	{
 		row = bank.disc;
@@ -278,12 +289,12 @@ void PutBankRows(const Slot& slot, const MusxStream& stream)
 		if (!disc_rewrite(g_lists[bank.list].data.c_str(), bank.place, kMusxRowSize, { DiscPart{ {}, 0, 0, bytes } }))
 			rt_log("goldeneye: audio packs: a soundbank's row for %08X couldn't be changed", slot.hash);
 	}
-	if (g_started) PatchLoadedRows(slot, row.data());
+	if (g_started) changes[slot.hash] = RowChange{ (uint32_t)slot.stream.rate << 16 | (uint32_t)slot.stream.channels, row };
 }
 
 //a pack's bytes go in the slot and its row points there, or the row goes back to the disc's file (pack -1).
 //the row is the list's on the disc while the game hasn't read it, then the game's copy
-void Put(Slot& slot, int pack, const Bytes& bytes)
+void Put(Slot& slot, int pack, const Bytes& bytes, std::map<uint32_t, RowChange>& changes)
 {
 	ListRow row = slot.disc;
 	if (pack >= 0)
@@ -302,7 +313,7 @@ void Put(Slot& slot, int pack, const Bytes& bytes)
 	slot.shown = pack;
 	MusxStream now = slot.stream;
 	if (pack >= 0) musx_read(*bytes, now);
-	PutBankRows(slot, now);
+	PutBankRows(slot, now, changes);
 	if (!g_started)
 	{
 		for (ListRow& r : g_lists[slot.list].rows.rows)
@@ -317,6 +328,7 @@ void Put(Slot& slot, int pack, const Bytes& bytes)
 //every slot that should have another file: its making started, or it's put in place once made and its stream has stopped
 void Update(bool wait)
 {
+	std::map<uint32_t, RowChange> changes;
 	for (auto& pSlot : g_slots)
 	{
 		Slot& slot = *pSlot;
@@ -339,15 +351,16 @@ void Update(bool wait)
 		if (!wait && Playing(slot.hash)) continue;
 		if (want < 0)
 		{
-			Put(slot, -1, nullptr);
+			Put(slot, -1, nullptr, changes);
 			continue;
 		}
 		if (!wait && slot.made.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
 		const Bytes bytes = slot.made.get();
 		slot.making = -2;
-		Put(slot, bytes ? want : -1, bytes);
+		Put(slot, bytes ? want : -1, bytes, changes);
 		if (!bytes) slot.failed = want; //not made again until it's wanted anew
 	}
+	if (!changes.empty()) PatchLoadedRows(changes);
 }
 
 //the file that starts at or before place: where, and its hash
@@ -538,19 +551,6 @@ double SinceRead(uint32_t hash)
 	std::lock_guard<std::mutex> lock(g_readLock);
 	const auto it = g_reads.find(hash);
 	return it == g_reads.end() ? 1e9 : std::chrono::duration<double>(Clock::now() - it->second.last).count();
-}
-
-std::vector<uint32_t> FindInMemory(uint32_t hash, const std::function<bool(uint32_t)>& test)
-{
-	const uint32_t areas[][2] = { { 0x80000000u, 0x01800000u }, { 0x90000000u, g_mem2_size } };
-	std::vector<uint32_t> found;
-	for (const auto& area : areas)
-	{
-		const uint8_t* m = PPC_MEM(area[0]);
-		for (uint32_t at = 0; at + 0x40 <= area[1]; at += 4)
-			if (m[at] == uint8_t(hash >> 24) && ld32r(area[0] + at) == hash && test(area[0] + at)) found.push_back(area[0] + at);
-	}
-	return found;
 }
 
 } //namespace ge::audio
