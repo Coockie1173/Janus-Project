@@ -1,7 +1,7 @@
 //the updater: a package asks GitHub for the "latest" release as it starts, and when that was built
 //from another commit than this one the window (window.cpp) offers it. the package's zip replaces
 //the files that came in the package, the player's own (game/, nand/, keys.txt, settings.env...)
-//stay, and the modpacks' zips go into modpacks/ when asked for. then the new executable is started
+//stay, and the packs' zips go into modpacks/ (audiopacks/) when asked for. then the new executable is started
 #ifndef LAUNCHER_UPDATE_H
 #define LAUNCHER_UPDATE_H
 
@@ -18,6 +18,7 @@ namespace launcher
 		std::string Name{};
 		std::string Url{};
 		uint64_t Size{};
+		std::string Folder{ "modpacks" };   //where a pack's zip goes: audiopacks for an audio pack
 	};
 
 	struct Release
@@ -26,7 +27,7 @@ namespace launcher
 		std::string Title{};
 		std::vector<std::string> Changes{}; //the commits since this build's, newest first
 		Asset Package{};                    //this system's zip
-		std::vector<Asset> Modpacks{};      //every other zip
+		std::vector<Asset> Modpacks{};      //every other zip: the modpacks and the audio packs
 	};
 
 	struct UpdateProgress
@@ -43,7 +44,7 @@ namespace launcher
 	//true with the release when it's another commit than this build and Skip, waiting
 	//no more than a few seconds (offline, GitHub not answering: false)
 	bool CheckForUpdate(const std::string& Skip, Release& Out);
-	//the modpacks of the release that aren't in modpacks/ as they are there
+	//the packs of the release that aren't in modpacks/ (audiopacks/) as they are there
 	std::vector<Asset> ChangedModpacks(const Release& R);
 	//everything downloaded, then put in place; false leaves the old files as they were
 	bool ApplyUpdate(const Release& R, bool Modpacks, UpdateProgress& P, std::string& Error);

@@ -55,7 +55,7 @@ namespace
 	//what of the package is the player's: their bindings, the disc and the packs (those are asked about)
 	bool PlayersOwn(const std::string& Path)
 	{
-		return Path == "keys.txt" || Path.rfind("game/", 0) == 0 || Path.rfind("modpacks/", 0) == 0;
+		return Path == "keys.txt" || Path.rfind("game/", 0) == 0 || Path.rfind("modpacks/", 0) == 0 || Path.rfind("audiopacks/", 0) == 0;
 	}
 
 	//just enough json for GitHub's answers: objects, arrays, strings, the rest as text
@@ -647,7 +647,12 @@ namespace
 		Out.Title = Root["name"].Text;
 		for (const Json& Item : Root["assets"].Items)
 		{
-			const Asset A{ Item["name"].Text, Item["browser_download_url"].Text, std::strtoull(Item["size"].Text.c_str(), nullptr, 10) };
+			Asset A{ Item["name"].Text, Item["browser_download_url"].Text, std::strtoull(Item["size"].Text.c_str(), nullptr, 10) };
+			//an audio pack says so in its label (tools/publish_release.sh), its name is the pack's
+			if (Item["label"].Text.rfind("Audio pack:", 0) == 0)
+			{
+				A.Folder = "audiopacks";
+			}
 			if (A.Name == kPackage)
 			{
 				Out.Package = A;
@@ -768,7 +773,7 @@ std::vector<Asset> ChangedModpacks(const Release& R)
 	for (const Asset& A : R.Modpacks)
 	{
 		std::error_code Ec;
-		const uintmax_t Size{ std::filesystem::file_size(FsPath("modpacks/" + A.Name), Ec) };
+		const uintmax_t Size{ std::filesystem::file_size(FsPath(A.Folder + "/" + A.Name), Ec) };
 		if (Ec || Size != A.Size)
 		{
 			Changed.push_back(A);
@@ -828,8 +833,8 @@ bool ApplyUpdate(const Release& R, bool Modpacks, UpdateProgress& P, std::string
 	}
 	for (const Asset& A : Packs)
 	{
-		const std::string Name{ "modpacks/" + A.Name };
-		fs::create_directories(New / "modpacks", Ec);
+		const std::string Name{ A.Folder + "/" + A.Name };
+		fs::create_directories(New / FsPath(A.Folder), Ec);
 		fs::rename(Download / FsPath(A.Name), New / FsPath(Name), Ec);
 		Files.push_back(Name);
 	}

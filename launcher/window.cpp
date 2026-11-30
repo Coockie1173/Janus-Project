@@ -472,14 +472,14 @@ namespace
 		{
 			bool Off{};
 			ImGui::BeginDisabled();
-			ImGui::Checkbox("Update modpacks as well?", &Off);
+			ImGui::Checkbox("Update the packs as well?", &Off);
 			ImGui::EndDisabled();
 			ImGui::SameLine();
 			ImGui::TextDisabled("(they're up to date)");
 		}
 		else
 		{
-			ImGui::Checkbox("Update modpacks as well?", &S.Modpacks);
+			ImGui::Checkbox("Update the packs as well?", &S.Modpacks);
 			std::string Names;
 			uint64_t PackSize{};
 			for (const Asset& A : Packs)
