@@ -54,6 +54,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace ge::audio
 {
@@ -304,8 +305,13 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 	}
 	if (!sound.silent)
 	{
+		//written aside and moved in place: the languages' slots of a line of speech make the same file at once
 		std::filesystem::create_directories(cached.parent_path(), error);
-		std::ofstream(cached, std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
+		std::filesystem::path aside = cached;
+		aside += "." + std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id())) + ".part";
+		std::ofstream(aside, std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
+		std::filesystem::rename(aside, cached, error);
+		if (error) std::filesystem::remove(aside, error);
 	}
 	if (const char* dump = std::getenv("GE_AUDIOPACKS_DUMP"))
 	{
@@ -325,7 +331,7 @@ void TrimCache()
 	std::error_code error;
 	const auto now = std::filesystem::file_time_type::clock::now();
 	for (const auto& entry : std::filesystem::directory_iterator(g_root / kCache, error))
-		if (entry.is_regular_file(error) && now - entry.last_write_time(error) > kCacheKept) std::filesystem::remove(entry.path(), error);
+		if (entry.is_regular_file(error) && (now - entry.last_write_time(error) > kCacheKept || entry.path().extension() == ".part")) std::filesystem::remove(entry.path(), error);
 }
 
 bool Playing(uint32_t hash)

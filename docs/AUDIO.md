@@ -47,7 +47,7 @@ A level modpack can bring its own music and sounds for its maps: an `audio/` fol
 (`modpacks/My Maps/audio/`, or in the modpack's zip) is an audio pack like the others, made the same
 way and with a `pack.txt` of its own, that plays while that modpack is installed. It's listed in
 Audio Mods as "My Maps (modpack)" and can be turned off there; it comes before the packs of
-`audiopacks/`. Everyone playing that modpack online hears it too.
+`audiopacks/`. Everyone who has that modpack hears it.
 
 ### pack.txt
 
@@ -109,8 +109,8 @@ python3 tools/audio.py samples                       every soundbank's samples, 
 python3 tools/audio.py samples out --pack COM        and exported, out/BANK/HASH.wav
 ```
 
-Streams of `--pack USA` (and FRE, SPA) are the speech of that language; every language has its own
-file of a line, under the same hash, and a pack's file replaces all of them.
+Streams of `--pack USA` are the English speech, `FRE` and `SPA` the French and Spanish: each language's
+lines have hashes of their own, so a pack replaces the speech of the languages it has files for.
 
 ## The music of the levels
 
