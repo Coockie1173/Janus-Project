@@ -34,7 +34,12 @@ Two kinds of sound can be replaced:
 | `2D4xxxxx` | **streams**: music, ambience, speech, the cutscenes' sound | any length; looped music loops at your file's loop |
 | `2DAxxxxx` | **samples** of the soundbanks: sound effects, short shouts | in the room the original has, see below |
 
-When two packs that are on both have a file for a sound, the first of them by name plays.
+When two packs that are on both have a file for a sound, the first of them by name plays: start the
+names with a number (`1 Club`, `2 Everything`) to put them in the order you want.
+
+A quick start: export the sounds you want to replace into a new pack's folder (`python3
+tools/audio.py export "audiopacks/My Pack" 2D409B4C`, see below), then replace each file with yours,
+keeping its name.
 
 ### pack.txt
 
