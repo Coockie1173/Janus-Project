@@ -1194,7 +1194,7 @@ Scripted input and memory tools (`debug.cpp`):
 | `*.dmw` in the project folder or `config/` | overlay | the watch list |
 | `build/crashes/` | crashdump | the dumps |
 | `build/scan.txt`, `build/scan-obj.txt`, `build/obj.txt` | debug | scan results |
-| `audiopacks/` (`audiopacks/.unzipped/` for the zips) | audiopacks | the audio packs, `pack.txt` in one (`about =`, `volume =`, `HASH volume V`, `HASH loudness off`) |
+| `audiopacks/` (`.unzipped/` for the zips, `.cache/` the streams made, a month after their last use) | audiopacks | the audio packs, `pack.txt` in one (`about =`, `volume =`, `HASH volume V`, `HASH loudness off`) |
 
 ## 7. The launcher
 

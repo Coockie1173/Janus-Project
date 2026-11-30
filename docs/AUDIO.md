@@ -75,6 +75,9 @@ volume = 0.9
 - **TAS mode.** In the deterministic mode a replaced sound keeps the original's length, cut or with
   silence after it, so a line of speech the game waits for ends when it always did.
 
+The first start with a new file makes it (a few seconds for a long song, every file at once);
+`audiopacks/.cache` keeps what was made, so the next starts are quick.
+
 A pack turned on or off while the game runs: a stream that is playing changes the next time it
 starts, a sample right away (a short hitch while every loaded soundbank is updated).
 

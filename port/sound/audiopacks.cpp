@@ -18,7 +18,8 @@
 //in the deterministic mode (TAS) a stream keeps the game's length, cut or filled out with silence: a
 //line of speech the game waits for ends when it did
 //
-//a pack's file is made a stream on a thread of its own, the first time it's needed. a stream the
+//a pack's file is made a stream on a thread of its own, the first time it's needed, and kept in
+//audiopacks/.cache by what it was made of (a month after it was last used). a stream the
 //game read lately is still playing: it gets its new file once it stops
 //
 //the game reads a stream through its file system (ge_file_read_start, files.cpp) from +0x800 on,
@@ -68,6 +69,8 @@ const uint32_t kRequestFile = 0x8, kRequestPlace = 0x120, kRequestPathLength = 0
 const double kPlaying = 3.0; //seconds after its last read a stream is taken to have stopped, at least
 const double kPiece = 0x20000; //what the file system reads of a playing stream at a time (0x40000 as it starts)
 const char* const kUnzipped = ".unzipped";
+const char* const kCache = ".cache"; //the streams made, by what they were made of
+const auto kCacheKept = std::chrono::hours(24 * 30); //a stream not used for that long is deleted
 const char* const kPackText = "pack.txt";
 //the lists of the sound: the one every language has, then the languages' (only the ones the disc has count)
 const char* const kLists[] = { "File_COM", "File_USA", "File_FRE", "File_SPA", "File_ENG", "File_GER", "File_ITA", "File_DUT" };
@@ -91,6 +94,7 @@ struct Slot
 };
 
 std::vector<std::unique_ptr<Slot>> g_slots;
+std::filesystem::path g_root; //the packs' folder
 std::mutex g_readLock;
 struct Read { Clock::time_point last; double window{}; }; //when the game last read a file, and how long a stream plays on after that at most
 std::map<uint32_t, Read> g_reads; //by hash
@@ -178,6 +182,7 @@ void FindPacks()
 	const char* env = std::getenv("GE_AUDIOPACKS");
 	const std::filesystem::path root = env ? std::filesystem::path(env) : std::filesystem::path(GE_ROOT) / "audiopacks";
 	if (!std::filesystem::is_directory(root, error)) return;
+	g_root = root;
 	std::vector<std::filesystem::path> zips;
 	for (const auto& entry : std::filesystem::directory_iterator(root, error))
 	{
@@ -214,9 +219,40 @@ Bytes DiscBytes(const Slot& slot)
 }
 
 //a pack's file as the slot's stream, on a thread of its own
+//a made stream's name in the cache: everything it was made of (the file as it is now, the stream, the settings)
+std::filesystem::path CachePath(const Slot& slot, const Sound& sound, size_t frames)
+{
+	std::error_code error;
+	const auto size = std::filesystem::file_size(sound.path, error);
+	const auto time = std::filesystem::last_write_time(sound.path, error).time_since_epoch().count();
+	char key[512];
+	std::snprintf(key, sizeof key, "%s|%llu|%lld|%08X|%d|%u|%u|%u|%g|%d|%zu|4", sound.path.c_str(), (unsigned long long)size, (long long)time, slot.hash,
+		slot.stream.channels, slot.stream.rate, slot.stream.samples, slot.stream.loopStart, sound.volume, sound.matchLevel, frames);
+	uint64_t h = 1469598103934665603ull;
+	for (const char* c = key; *c; ++c) h = (h ^ (uint8_t)*c) * 1099511628211ull;
+	char name[32];
+	std::snprintf(name, sizeof name, "%016llX.sfx", (unsigned long long)h);
+	return g_root / kCache / name;
+}
+
+//a pack's file as the slot's stream, on a thread of its own: the cache's, or made and put in the cache
 Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 {
 	const auto start = Clock::now();
+	const size_t frames = slot.bankRows.empty() || rt_deterministic() ? slot.stream.samples : 0;
+	const std::filesystem::path cached = CachePath(slot, sound, frames);
+	std::error_code error;
+	{
+		std::ifstream in(cached, std::ios::binary);
+		auto out = std::make_shared<std::vector<uint8_t>>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		MusxStream check;
+		if (!out->empty() && out->size() <= slot.room && musx_read(*out, check) && check.channels == slot.stream.channels)
+		{
+			std::filesystem::last_write_time(cached, std::filesystem::file_time_type::clock::now(), error); //used: kept
+			if (g_trace) rt_log("goldeneye: audio pack %s: %08X is %s, from the cache", packName.c_str(), slot.hash, std::filesystem::path(sound.path).filename().string().c_str());
+			return out;
+		}
+	}
 	const Bytes original = DiscBytes(slot);
 	SoundFile file;
 	if (!original || !sound_file_read(sound.path, file))
@@ -230,12 +266,14 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 		if (*slot.level < 0.0) *slot.level = musx_level(*original, slot.stream);
 		level = *slot.level;
 	}
-	auto out = std::make_shared<std::vector<uint8_t>>(musx_make(*original, slot.stream, file, level, sound.volume, slot.bankRows.empty() || rt_deterministic() ? slot.stream.samples : 0));
+	auto out = std::make_shared<std::vector<uint8_t>>(musx_make(*original, slot.stream, file, level, sound.volume, frames));
 	if (out->size() > slot.room)
 	{
 		rt_log("goldeneye: audio pack %s: %s came out bigger than its room, the game's own plays", packName.c_str(), sound.path.c_str());
 		return nullptr;
 	}
+	std::filesystem::create_directories(cached.parent_path(), error);
+	std::ofstream(cached, std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
 	if (const char* dump = std::getenv("GE_AUDIOPACKS_DUMP"))
 	{
 		char name[16];
@@ -246,6 +284,15 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 		std::filesystem::path(sound.path).filename().string().c_str(), (double)musx_frames(slot.stream, file) / slot.stream.rate, slot.stream.channels,
 		slot.stream.rate, std::chrono::duration<double>(Clock::now() - start).count());
 	return out;
+}
+
+//the cache's streams not used for a month
+void TrimCache()
+{
+	std::error_code error;
+	const auto now = std::filesystem::file_time_type::clock::now();
+	for (const auto& entry : std::filesystem::directory_iterator(g_root / kCache, error))
+		if (entry.is_regular_file(error) && now - entry.last_write_time(error) > kCacheKept) std::filesystem::remove(entry.path(), error);
 }
 
 bool Playing(uint32_t hash)
@@ -329,6 +376,20 @@ void Put(Slot& slot, int pack, const Bytes& bytes, std::map<uint32_t, RowChange>
 void Update(bool wait)
 {
 	std::map<uint32_t, RowChange> changes;
+	if (wait) //every one started first, so they're made side by side
+	{
+		for (auto& pSlot : g_slots)
+		{
+			Slot& slot = *pSlot;
+			const int want = Wanted(slot.sounds);
+			if (want < 0 || want == slot.shown || slot.making != -2 || want == slot.failed) continue;
+			slot.making = want;
+			const Slot* pSlotMade = &slot;
+			const Sound sound = g_packs[want].sounds[slot.sounds[want]];
+			const std::string name = g_packs[want].name;
+			slot.made = std::async(std::launch::async, [pSlotMade, sound, name] { return Make(*pSlotMade, sound, name); });
+		}
+	}
 	for (auto& pSlot : g_slots)
 	{
 		Slot& slot = *pSlot;
@@ -567,6 +628,7 @@ void install_audio_packs()
 	const auto start = Clock::now();
 	if (!g_packs.empty()) MakeSlots();
 	if (!g_packs.empty()) install_samples();
+	if (!g_packs.empty()) TrimCache();
 	//the files of the packs that are on, made before the game starts (it reads the lists first thing)
 	Update(true);
 	for (List& list : g_lists)
