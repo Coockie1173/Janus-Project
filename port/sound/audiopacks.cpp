@@ -37,7 +37,7 @@
 //GE_AUDIOPACKS=DIR the packs' folder (audiopacks in the game's folder by default)
 //GE_AUDIOPACKS_OFF=a/b the packs that are off (the menu saves LAUNCH_AUDIOPACKSOFF)
 //GE_TRACESOUND=1 logs every stream that starts, with its hash
-//GE_AUDIOPACKS_DUMP=DIR writes every stream made to DIR/HASH.sfx (tools/audio.py decode reads one)
+//GE_AUDIOPACKS_DUMP=DIR writes every stream made to DIR/HASH.sfx (tools/audio.py decode reads one), every sample to DIR/HASH.dsp
 #include "sound/audiopacks.h"
 #include "disc.h"
 #include <algorithm>
@@ -109,7 +109,7 @@ std::string Trimmed(const std::string& text)
 	return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
 }
 
-//the last 8 hex digits in a row in a name that make a stream's or a bank sample's hash, 0 for none
+//the last 8 hex digits in a row in a name that make a stream's, a bank sample's or a sound's hash, 0 for none
 uint32_t HashIn(const std::string& name)
 {
 	uint32_t found = 0;
@@ -119,7 +119,8 @@ uint32_t HashIn(const std::string& name)
 		const std::string digits = name.substr(i, 8);
 		if (digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
 		const uint32_t hash = (uint32_t)std::strtoul(digits.c_str(), nullptr, 16);
-		if ((hash & kHashKind) == kStreamHashes || (hash & kHashKind) == kSampleHashes) found = hash;
+		const uint32_t kind = hash & kHashKind;
+		if (kind == kStreamHashes || kind == kSampleHashes || kind == kSoundHashes) found = hash;
 	}
 	return found;
 }
@@ -471,6 +472,70 @@ std::pair<uint32_t, uint32_t> StartAt(const List& list, uint32_t place)
 	return *--it;
 }
 
+//a sound (2D7xxxxx, what the game plays by name) is the samples and streams it picks from: a file of a
+//pack for a sound is the file of each of them that the pack has none of its own for. a bank's sound
+//table (SBNK +0x14 how many, +0x18 where, from that field) has 0x10 a sound: its hash, two offsets
+//from their own fields (+4 its settings, +8 its elements) and at +0xC how many elements; an element
+//is 8 bytes, the second an offset from itself to the row it plays: a sample's, a stream's or another
+//sound's. every one of the disc's 35410 elements lands on a row
+void ExpandSounds()
+{
+	bool any = false;
+	for (const Pack& pack : g_packs)
+		for (const Sound& sound : pack.sounds) any |= (sound.hash & kHashKind) == kSoundHashes;
+	if (!any) return;
+	std::map<uint32_t, std::set<uint32_t>> elements;
+	ForEachBank([&](const Bank& bank)
+	{
+		const std::vector<uint8_t>& d = bank.head;
+		const uint32_t count = Be32(&d[kHead + 0x14]), table = kHead + 0x18 + Be32(&d[kHead + 0x18]);
+		for (uint32_t i = 0; i < count && table + i * 0x10 + 0x10 <= d.size(); ++i)
+		{
+			const uint32_t entry = table + i * 0x10, list = entry + 8 + Be32(&d[entry + 8]);
+			std::set<uint32_t>& out = elements[Be32(&d[entry])];
+			for (uint32_t k = 0; k < d[entry + 0xC]; ++k)
+			{
+				const uint32_t field = list + k * 8 + 4;
+				if (field + 4 > d.size()) break;
+				const uint32_t row = field + Be32(&d[field]); //negative ones wrap round to the right place
+				if (row + 4 <= d.size()) out.insert(Be32(&d[row]));
+			}
+		}
+	});
+	//its streams and samples, through the sounds it plays
+	std::function<void(uint32_t, std::set<uint32_t>&, int)> leaves = [&](uint32_t sound, std::set<uint32_t>& out, int depth)
+	{
+		const auto it = elements.find(sound);
+		if (it == elements.end() || depth > 8) return;
+		for (uint32_t hash : it->second)
+		{
+			if ((hash & kHashKind) == kSoundHashes) leaves(hash, out, depth + 1);
+			else if ((hash & kHashKind) == kStreamHashes || (hash & kHashKind) == kSampleHashes) out.insert(hash);
+		}
+	};
+	for (Pack& pack : g_packs)
+	{
+		std::vector<Sound> added;
+		for (const Sound& sound : pack.sounds)
+		{
+			if ((sound.hash & kHashKind) != kSoundHashes) continue;
+			std::set<uint32_t> hashes;
+			leaves(sound.hash, hashes, 0);
+			if (hashes.empty()) rt_log("goldeneye: audio pack %s: no soundbank has a sound %08X, %s is left out", pack.name.c_str(), sound.hash, sound.path.c_str());
+			for (uint32_t hash : hashes)
+			{
+				if (std::any_of(pack.sounds.begin(), pack.sounds.end(), [&](const Sound& s) { return s.hash == hash; }) ||
+					std::any_of(added.begin(), added.end(), [&](const Sound& s) { return s.hash == hash; })) continue;
+				Sound one = sound;
+				one.hash = hash;
+				added.push_back(one);
+			}
+		}
+		pack.sounds.erase(std::remove_if(pack.sounds.begin(), pack.sounds.end(), [](const Sound& s) { return (s.hash & kHashKind) == kSoundHashes; }), pack.sounds.end());
+		pack.sounds.insert(pack.sounds.end(), added.begin(), added.end());
+	}
+}
+
 //the lists of the sound the disc has
 void ReadLists()
 {
@@ -664,6 +729,7 @@ void install_audio_packs()
 {
 	ReadLists();
 	FindPacks();
+	ExpandSounds();
 	const auto start = Clock::now();
 	if (!g_packs.empty()) MakeSlots();
 	if (!g_packs.empty()) install_samples();

@@ -6,6 +6,8 @@
 #    python3 tools/audio.py decode FILE.sfx OUT.wav          #a stream file on its own
 #    python3 tools/audio.py samples [OUT_DIR] [HASH ...] [--pack ...]  #the soundbanks' samples (the sound
 #                                 effects), listed by bank, exported as OUT_DIR/BANK/HASH.wav
+#    python3 tools/audio.py sounds [HASH ...]   #the sounds (2D7xxxxx, what the game plays by name) and the
+#                                 samples and streams each picks from; with hashes, the sounds that use them
 #
 #a stream is a MUSX file (version 10, WII_): its header at 0x40 (DAT8, little endian)
 #  +0x04 data size  +0x08 channels  +0x0C rate  +0x10 codec (1 IMA)  +0x14 2 once, 3 looped
@@ -95,12 +97,34 @@ def bank_samples(d):
         if h >> 20 != 0x2DA or be(o + 8) or be(o + 12) or be(o + 16):
             continue
         rate, flags, ch = be(o + 0x18) >> 16, be(o + 0x18) >> 8 & 0xFF, be(o + 0x18) & 0xFF
-        if flags != 0x13 or ch != 1:
+        if flags != 0x13 or ch not in (1, 2):
             continue
         at = waves + be(o + 0x1C)
         if d[at:at + 4] != b'NGCA':
             continue
-        yield h, be(o + 4), rate, be(o + 0x14) != 0xFFFFFFFF, d[at:at + be(o + 0x20)]
+        yield h, be(o + 4), rate, be(o + 0x14) != 0xFFFFFFFF, d[at:at + be(o + 0x20)], ch
+
+
+#a bank's sounds: SBNK +0x14 how many, +0x18 where (from that field), 0x10 each: hash, +8 its elements
+#(from that field), +0xC how many. an element is 8 bytes, the second an offset from itself to the row it
+#plays: a sample's (2DA), a stream's (2D4) or another sound's (2D7)
+def bank_sounds(d):
+    if d[:4] != b'MUSX' or d[0x800:0x804] != b'SBNK':
+        return {}
+    be = lambda o: struct.unpack('>I', d[o:o + 4])[0]
+    count, table = be(0x814), 0x818 + be(0x818)
+    out = {}
+    for i in range(count):
+        e = table + i * 16
+        elements = e + 8 + be(e + 8)
+        rows = []
+        for k in range(d[e + 12]):
+            f = elements + k * 8 + 4
+            r = (f + be(f)) & 0xFFFFFFFF
+            if r + 4 <= len(d):
+                rows.append(be(r))
+        out[be(e)] = rows
+    return out
 
 
 def decode_dsp(sample, count):
@@ -151,7 +175,7 @@ def streams(packs):
 
 def main():
     ap = argparse.ArgumentParser(description='the game\'s sound streams')
-    ap.add_argument('what', choices=['list', 'export', 'decode', 'samples'])
+    ap.add_argument('what', choices=['list', 'export', 'decode', 'samples', 'sounds'])
     ap.add_argument('rest', nargs='*')
     ap.add_argument('--loops', action='store_true', help='only the looped ones (the music, mostly)')
     ap.add_argument('--pack', action='append', help='COM (music, effects), USA, FRE, SPA (speech)')
@@ -163,6 +187,39 @@ def main():
         if not info:
             sys.exit('not a stream')
         write_wav(a.rest[1], decode(d, info), info['rate'])
+        return
+    if a.what == 'sounds':
+        wanted = {int(x, 16) for x in a.rest}
+        sounds = {}
+        for pack in a.pack or ['COM', 'USA']:
+            path = os.path.join(FILES, 'File_%s.bin' % pack)
+            if not os.path.exists(path):
+                continue
+            data = open(os.path.join(FILES, 'File_%s.000' % pack), 'rb')
+            for h, size, place, name in read_list(path):
+                if h >> 20 != 0x2D5:
+                    continue
+                data.seek(place)
+                d = data.read(0x860)
+                if len(d) < 0x860 or d[0x800:0x804] != b'SBNK':
+                    continue
+                data.seek(place)
+                d = data.read(struct.unpack('>I', d[0x850:0x854])[0])
+                for sh, rows in bank_sounds(d).items():
+                    sounds.setdefault(sh, set()).update(rows)
+        def leaves(h, depth=0):
+            out = set()
+            for r in sounds.get(h, ()):
+                if r >> 20 == 0x2D7 and depth < 8:
+                    out |= leaves(r, depth + 1)
+                elif r >> 20 in (0x2D4, 0x2DA):
+                    out.add(r)
+            return out
+        for sh in sorted(sounds):
+            got = leaves(sh)
+            if wanted and sh not in wanted and not (got & wanted):
+                continue
+            print('%08X %s' % (sh, ' '.join('%08X' % x for x in sorted(got))))
         return
     if a.what == 'samples':
         out = a.rest[0] if a.rest else None
@@ -178,13 +235,15 @@ def main():
                 data.seek(place)
                 d = data.read(size)
                 bank = name.split('\\')[-1].replace('.sfx', '') or '%08X' % h
-                for sh, count, rate, loops, sample in bank_samples(d):
+                for sh, count, rate, loops, sample, ch in bank_samples(d):
                     if wanted and sh not in wanted:
                         continue
-                    print('%08X %s %5d Hz %6.2f s%s' % (sh, bank, rate, count / rate, ' loops' if loops else ''))
+                    print('%08X %s %5d Hz %6.2f s%s%s' % (sh, bank, rate, count / rate, ' stereo' if ch == 2 else '', ' loops' if loops else ''))
                     if out:
                         os.makedirs(os.path.join(out, bank), exist_ok=True)
-                        write_wav(os.path.join(out, bank, '%08X.wav' % sh), [decode_dsp(sample, count)], rate)
+                        half = len(sample) // ch #a stereo sample: the left one and the right one after it
+                        chans = [decode_dsp(sample[c * half:(c + 1) * half], count) for c in range(ch)]
+                        write_wav(os.path.join(out, bank, '%08X.wav' % sh), chans, rate)
         return
     out = a.rest[0] if a.what == 'export' else None
     wanted = {int(x, 16) for x in a.rest[1:]} if out else set()

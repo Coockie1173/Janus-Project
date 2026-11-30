@@ -27,12 +27,13 @@ A file is named for the **hash** of the sound it replaces: eight hex digits anyw
 (`2D409B4C.ogg`, `club_2D409B4C.ogg`, `club music (2D409B4C).ogg`). The formats are `.wav` (8, 16, 24
 or 32-bit, or float), `.ogg`, `.mp3` and `.flac`, at any rate, mono or stereo.
 
-Two kinds of sound can be replaced:
+Three kinds of hash name what a file replaces:
 
 | hash | what | how it's replaced |
 |---|---|---|
 | `2D4xxxxx` | **streams**: music, ambience, speech, the cutscenes' sound | any length; looped music loops at your file's loop |
 | `2DAxxxxx` | **samples** of the soundbanks: sound effects, short shouts | in the room the original has, see below |
+| `2D7xxxxx` | **sounds**: what the game plays by name, a sound picking one of its samples or streams (a gunshot's variations, a guard's lines) | every sample and stream the sound can play gets the file, but those the pack has a file of their own for |
 
 When two packs that are on both have a file for a sound, the first of them by name plays: start the
 names with a number (`1 Club`, `2 Everything`) to put them in the order you want.
@@ -81,8 +82,8 @@ volume = 0.9
   game music rips have them. Without one it loops from the start. A stream that plays once plays
   once. Anything after a loop's end is left out.
 - **Length of a sample.** A soundbank's samples are packed into it, so a new one has to fit the room
-  the old one had. A longer sound is made at a lower rate until it fits (down to 4000 Hz), then cut.
-  Only mono samples can be replaced (the game has a few stereo ones).
+  the old one had. A longer sound is made at a lower rate until it fits (down to 8000 Hz), then cut.
+  Stereo samples (some music stings and menu sounds) stay stereo.
 - **TAS mode.** In the deterministic mode a replaced sound keeps the original's length, cut or with
   silence after it, so a line of speech the game waits for ends when it always did.
 
@@ -97,7 +98,8 @@ starts, a sample right away (a short hitch while every loaded soundbank is updat
 - **F3**, the debug overlay: "streams playing" lists the streams the game is reading, "samples lately"
   the sound effects that played in the last three seconds. Play to the sound, read the hash.
 - **The log**: start the game with `GE_TRACESOUND=1` and every stream and sample is logged as it
-  starts (`sound: stream 2D409B4C starts ...`, `sound: sample 2DA003E9 starts ...`), with the frame.
+  starts (`sound: stream 2D409B4C starts ...`, `sound: sample 2DA003E9 starts ...`), with the frame,
+  and every sound the game asks for (`sound: 2D70044D frame ...`).
 - **tools/audio.py** (Python 3, in a checkout, with the game in `game/`) lists and exports the game's
   sounds as `.wav` to listen to:
 
@@ -107,6 +109,8 @@ python3 tools/audio.py export out 2D409B4C           one stream as out/2D409B4C.
 python3 tools/audio.py export out --loops            every looped stream
 python3 tools/audio.py samples                       every soundbank's samples, by bank
 python3 tools/audio.py samples out --pack COM        and exported, out/BANK/HASH.wav
+python3 tools/audio.py sounds 2D7027A6               a sound's samples and streams
+python3 tools/audio.py sounds 2DA01125               the sounds that play a sample
 ```
 
 Streams of `--pack USA` are the English speech, `FRE` and `SPA` the French and Spanish: each language's

@@ -13,7 +13,7 @@ namespace ge::audio
 {
 
 const uint32_t kHead = 0x800; //a MUSX file's header, a stream's data or a bank's SBNK after it
-const uint32_t kHashKind = 0xFFF00000, kStreamHashes = 0x2D400000, kBankHashes = 0x2D500000, kSampleHashes = 0x2DA00000;
+const uint32_t kHashKind = 0xFFF00000, kStreamHashes = 0x2D400000, kBankHashes = 0x2D500000, kSoundHashes = 0x2D700000, kSampleHashes = 0x2DA00000;
 
 using Clock = std::chrono::steady_clock;
 using Bytes = std::shared_ptr<std::vector<uint8_t>>;

@@ -112,7 +112,8 @@ Where things are
                     each pack. F1 > Enhancements > Audio > Audio Mods turns each pack on
                     or off, as many on at once as you like. A file in a pack is a .wav,
                     .ogg, .mp3 or .flac named for the hash of the music, ambience or
-                    speech (2D4xxxxx) or the sound effect (2DAxxxxx) it replaces
+                    speech (2D4xxxxx), the sound effect sample (2DAxxxxx) or the sound
+                    (2D7xxxxx, all of its variations) it replaces
                     (2D409E11.ogg, or club_2D409E11.ogg: the hash anywhere in the name).
                     An .ogg's LOOPSTART/LOOPLENGTH tags (or a .wav's loop) say where
                     music loops back to, else it loops from the start. It plays the way

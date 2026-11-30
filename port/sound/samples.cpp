@@ -12,8 +12,9 @@
 //
 //a pack's file for a sample's hash is made a sample at the row's rate, as loud as the one it replaces,
 //and goes where that one is, in every bank that has it: the bank keeps its size, so a longer sound is
-//made at a lower rate (the row's rate is the sample's own) until it fits, and cut under 4000 Hz. only
-//mono samples, as every one of the disc's is but a few
+//made at a lower rate (the row's rate is the sample's own) until it fits, and cut under 8000 Hz. a
+//stereo sample (837 places on the disc) is two mono ones after the other, left and right, each with
+//its head, as long as each other: its size is twice a mono one's
 //
 //on the disc for the banks still to load, and in memory for the loaded ones: their rows (the hash and
 //the three zeros) and their samples (by the head that is there now). not while a bank that has it is
@@ -27,7 +28,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <atomic>
 #include <future>
 #include <map>
@@ -42,7 +45,7 @@ namespace
 {
 
 const uint32_t kDspFlags = 0x13, kSampleHead = 0x40, kSampleTail = 0x20, kFrameSamples = 14, kFrameBytes = 8;
-const uint32_t kMinRate = 4000;
+const uint32_t kMinRate = 8000;
 const double kBankReading = 1.0; //seconds after a bank's last read it has been read whole
 
 //one place of a sample: a bank's row for it and its bytes in the bank's wave data
@@ -144,6 +147,7 @@ uint32_t RowSamples(const uint8_t* row) { return Be32(row + 4); }
 uint32_t RowRate(const uint8_t* row) { return Be32(row + 0x18) >> 16; }
 uint32_t RowSize(const uint8_t* row) { return Be32(row + 0x20); }
 uint32_t RowLoop(const uint8_t* row) { return Be32(row + 0x14); }
+int RowChannels(const uint8_t* row) { return (int)(Be32(row + 0x18) & 0xFF); }
 
 std::vector<uint8_t> DiscRead(const Place& place, uint32_t at, uint32_t size)
 {
@@ -174,79 +178,15 @@ double Rms(const std::vector<float>& x)
 }
 
 //a pack's file as the sample at the first place (every place of a hash is the same sample), on a thread of its own
-std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::string& packName, std::vector<uint8_t> original)
+//a channel's block: the original's head with the new length, predictor pairs and contexts, its frames, the tail
+std::vector<uint8_t> Block(const uint8_t* originalHead, const std::vector<int16_t>& samples, size_t loop, bool looped)
 {
-	const Place& place = sample.places[0];
-	const uint8_t* row = place.discRow.data();
-	const uint32_t rate = RowRate(row), room = RowSize(row), count = RowSamples(row);
-	const bool looped = RowLoop(row) != 0xFFFFFFFFu;
-	SoundFile file;
-	if (sound.silent)
-	{
-		file.channels = 1;
-		file.rate = rate;
-		file.frames = count;
-		file.samples.assign(count, 0.0f);
-	}
-	else if (!sound_file_read(sound.path, file) || original.size() < kSampleHead)
-	{
-		rt_log("goldeneye: audio pack %s: %s can't be read, the game's own plays", packName.c_str(), sound.path.c_str());
-		return nullptr;
-	}
-	//mono, and cut at its loop's end
-	const size_t inFrames = file.loopEnd > 0 ? (size_t)file.loopEnd : file.frames;
-	std::vector<float> mono(inFrames);
-	for (size_t f = 0; f < inFrames; ++f)
-	{
-		float sum = 0.0f;
-		for (int c = 0; c < file.channels; ++c) sum += file.samples[f * file.channels + c];
-		mono[f] = sum / file.channels;
-	}
-	//the rate it fits its room at
-	const uint32_t most = (room - kSampleHead - kSampleTail) / kFrameBytes * kFrameSamples;
-	uint32_t useRate = rate;
-	size_t frames = (size_t)((double)inFrames * useRate / file.rate);
-	if (frames > most)
-	{
-		useRate = std::max<uint32_t>(kMinRate, (uint32_t)((double)rate * most / frames));
-		frames = std::min<size_t>(most, (size_t)((double)inFrames * useRate / file.rate));
-	}
-	SoundFile one;
-	one.samples = std::move(mono);
-	one.channels = 1;
-	one.rate = file.rate;
-	one.frames = inFrames;
-	std::vector<float> pcm = musx_resample(one, useRate, frames);
-	if (rt_deterministic() && useRate == rate) //as long as the game's, a TAS's timing stays
-	{
-		frames = std::min<size_t>(count, most);
-		pcm.resize(frames, 0.0f);
-	}
-	//as loud as the game's own
 	int16_t coefs[16];
-	for (int i = 0; i < 16; ++i) coefs[i] = (int16_t)(original[0xC + i * 2] << 8 | original[0xD + i * 2]);
-	std::vector<int16_t> before(count);
-	if (original.size() >= kSampleHead + (count + kFrameSamples - 1) / kFrameSamples * kFrameBytes) dsp_decode(&original[kSampleHead], count, coefs, before.data());
-	std::vector<float> beforeF(before.begin(), before.end());
-	for (float& v : beforeF) v /= 32768.0f;
-	float gain = sound.volume;
-	const double level = Rms(beforeF), own = Rms(pcm);
-	if (sound.matchLevel && level > 0.0 && own > 0.0) gain *= (float)(level / own);
-	float peak = 0.0f;
-	for (float v : pcm) peak = std::max(peak, std::fabs(v));
-	if (peak * gain > 0.99f) gain = 0.99f / peak;
-	const size_t padded = (frames + kFrameSamples - 1) / kFrameSamples * kFrameSamples;
-	std::vector<int16_t> samples(padded, 0);
-	for (size_t i = 0; i < frames; ++i) samples[i] = (int16_t)std::lround(std::clamp(pcm[i] * gain, -1.0f, 1.0f) * 32767.0f);
-	//the loop: where the file says, else from the start, on a frame
-	size_t loop = 0;
-	if (looped && file.loopStart > 0) loop = std::min(padded - kFrameSamples, (size_t)((double)file.loopStart * useRate / file.rate) / kFrameSamples * kFrameSamples);
 	DspContext start, loopContext;
 	dsp_coefs(samples.data(), samples.size(), coefs);
 	const std::vector<uint8_t> dsp = dsp_encode(samples.data(), samples.size(), coefs, loop, start, loopContext);
-	auto made = std::make_shared<Made>();
-	made->bytes.assign(original.begin(), original.begin() + kSampleHead);
-	uint8_t* head = made->bytes.data();
+	std::vector<uint8_t> out(originalHead, originalHead + kSampleHead);
+	uint8_t* head = out.data();
 	PutBe32(head + 4, (uint32_t)(dsp.size() / kFrameBytes * 16 + 2));
 	for (int i = 0; i < 16; ++i) { head[0xC + i * 2] = uint8_t(coefs[i] >> 8); head[0xD + i * 2] = uint8_t(coefs[i]); }
 	head[0x2C] = head[0x2D] = 0;
@@ -256,14 +196,118 @@ std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::
 	head[0x36] = uint8_t(loopContext.yn1 >> 8); head[0x37] = uint8_t(loopContext.yn1);
 	head[0x38] = uint8_t(loopContext.yn2 >> 8); head[0x39] = uint8_t(loopContext.yn2);
 	if (!looped) std::memset(head + 0x36, 0, 4);
-	made->bytes.insert(made->bytes.end(), dsp.begin(), dsp.end());
-	made->bytes.resize(made->bytes.size() + kSampleTail, 0);
+	out.insert(out.end(), dsp.begin(), dsp.end());
+	out.resize(out.size() + kSampleTail, 0);
+	return out;
+}
+
+//the original's samples, every channel's block decoded, -1 to 1 a frame after the other
+std::vector<float> Decoded(const std::vector<uint8_t>& original, uint32_t count, int channels)
+{
+	const size_t block = kSampleHead + (count + kFrameSamples - 1) / kFrameSamples * kFrameBytes + kSampleTail;
+	std::vector<float> out((size_t)count * channels, 0.0f);
+	std::vector<int16_t> pcm(count);
+	for (int c = 0; c < channels; ++c)
+	{
+		const size_t at = c * block;
+		if (original.size() < at + block - kSampleTail) break;
+		int16_t coefs[16];
+		for (int i = 0; i < 16; ++i) coefs[i] = (int16_t)(original[at + 0xC + i * 2] << 8 | original[at + 0xD + i * 2]);
+		dsp_decode(&original[at + kSampleHead], count, coefs, pcm.data());
+		for (uint32_t i = 0; i < count; ++i) out[(size_t)i * channels + c] = pcm[i] / 32768.0f;
+	}
+	return out;
+}
+
+//a pack's file as the sample at the first place (every place of a hash is the same sample), on a thread of
+//its own. a stereo sample is two of a mono one after the other, the left and the right, each with its head
+std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::string& packName, std::vector<uint8_t> original)
+{
+	const Place& place = sample.places[0];
+	const uint8_t* row = place.discRow.data();
+	const uint32_t rate = RowRate(row), room = RowSize(row), count = RowSamples(row);
+	const int channels = RowChannels(row);
+	const bool looped = RowLoop(row) != 0xFFFFFFFFu;
+	SoundFile file;
+	if (sound.silent)
+	{
+		file.channels = channels;
+		file.rate = rate;
+		file.frames = count;
+		file.samples.assign((size_t)count * channels, 0.0f);
+	}
+	else if (!sound_file_read(sound.path, file) || original.size() < kSampleHead)
+	{
+		rt_log("goldeneye: audio pack %s: %s can't be read, the game's own plays", packName.c_str(), sound.path.c_str());
+		return nullptr;
+	}
+	//the sample's channels (a mono file in both, a stereo one mixed down for a mono sample), cut at its loop's end
+	const size_t inFrames = file.loopEnd > 0 ? (size_t)file.loopEnd : file.frames;
+	SoundFile mapped;
+	mapped.channels = channels;
+	mapped.rate = file.rate;
+	mapped.frames = inFrames;
+	mapped.samples.resize(inFrames * channels);
+	for (size_t f = 0; f < inFrames; ++f)
+	{
+		const float* in = &file.samples[f * file.channels];
+		if (channels == 1)
+		{
+			float sum = 0.0f;
+			for (int c = 0; c < file.channels; ++c) sum += in[c];
+			mapped.samples[f] = sum / file.channels;
+		}
+		else
+			for (int c = 0; c < channels; ++c) mapped.samples[f * channels + c] = in[c % file.channels];
+	}
+	file.samples.clear();
+	//the rate it fits its room at, a channel's half of it for a stereo one
+	const uint32_t most = (room / channels - kSampleHead - kSampleTail) / kFrameBytes * kFrameSamples;
+	uint32_t useRate = rate;
+	size_t frames = (size_t)((double)inFrames * useRate / file.rate);
+	if (frames > most)
+	{
+		useRate = std::max<uint32_t>(kMinRate, (uint32_t)((double)rate * most / frames));
+		frames = std::min<size_t>(most, (size_t)((double)inFrames * useRate / file.rate));
+	}
+	std::vector<float> pcm = musx_resample(mapped, useRate, frames);
+	if (rt_deterministic() && useRate == rate) //as long as the game's, a TAS's timing stays
+	{
+		frames = std::min<size_t>(count, most);
+		pcm.resize(frames * channels, 0.0f);
+	}
+	//as loud as the game's own
+	float gain = sound.volume;
+	const double level = Rms(Decoded(original, count, channels)), own = Rms(pcm);
+	if (sound.matchLevel && level > 0.0 && own > 0.0) gain *= (float)(level / own);
+	float peak = 0.0f;
+	for (float v : pcm) peak = std::max(peak, std::fabs(v));
+	if (peak * gain > 0.99f) gain = 0.99f / peak;
+	const size_t padded = (frames + kFrameSamples - 1) / kFrameSamples * kFrameSamples;
+	//the loop: where the file says, else from the start, on a frame
+	size_t loop = 0;
+	if (looped && file.loopStart > 0) loop = std::min(padded - kFrameSamples, (size_t)((double)file.loopStart * useRate / file.rate) / kFrameSamples * kFrameSamples);
+	auto made = std::make_shared<Made>();
+	const size_t originalBlock = original.size() / channels;
+	for (int c = 0; c < channels; ++c)
+	{
+		std::vector<int16_t> samples(padded, 0);
+		for (size_t i = 0; i < frames; ++i) samples[i] = (int16_t)std::lround(std::clamp(pcm[i * channels + c] * gain, -1.0f, 1.0f) * 32767.0f);
+		const std::vector<uint8_t> block = Block(&original[std::min(originalBlock * c, original.size() - kSampleHead)], samples, loop, looped);
+		made->bytes.insert(made->bytes.end(), block.begin(), block.end());
+	}
 	made->samples = (uint32_t)padded;
 	made->rate = useRate;
 	made->loop = looped ? (uint32_t)loop : 0xFFFFFFFFu;
-	rt_log("goldeneye: audio pack %s: sample %08X is %s (%.2f s at %u Hz%s, %zu place(s))", packName.c_str(), sample.hash,
+	if (const char* dump = std::getenv("GE_AUDIOPACKS_DUMP"))
+	{
+		char name[16];
+		std::snprintf(name, sizeof name, "%08X.dsp", sample.hash);
+		std::ofstream((std::filesystem::path(dump) / name).string(), std::ios::binary).write((const char*)made->bytes.data(), (std::streamsize)made->bytes.size());
+	}
+	rt_log("goldeneye: audio pack %s: sample %08X is %s (%.2f s at %u Hz%s%s, %zu place(s))", packName.c_str(), sample.hash,
 		sound.silent ? "silence" : std::filesystem::path(sound.path).filename().string().c_str(), (double)frames / useRate, useRate,
-		useRate < rate ? ", lower than the game's to fit" : frames * file.rate < (double)inFrames * useRate - 1 ? ", cut to fit" : "", sample.places.size());
+		channels == 2 ? ", stereo" : "", useRate < rate ? ", lower than the game's to fit" : frames * file.rate < (double)inFrames * useRate - 1 ? ", cut to fit" : "", sample.places.size());
 	return made;
 }
 
@@ -462,9 +506,10 @@ void install_samples()
 			const uint8_t* row = &bank.head[at];
 			if (Be32(row + 8) || Be32(row + 0xC) || Be32(row + 0x10) || (Be32(row + 0x18) >> 8 & 0xFF) != kDspFlags) continue;
 			Sample& sample = *g_samples[it->second];
-			if ((Be32(row + 0x18) & 0xFF) != 1) { leftOut.insert(sample.hash); continue; }
+			const int channels = RowChannels(row);
+			if (channels != 1 && channels != 2) { leftOut.insert(sample.hash); continue; }
 			const uint32_t size = RowSize(row), offset = Be32(row + 0x1C);
-			if (size < kSampleHead + kSampleTail + kFrameBytes || RowSamples(row) % kFrameSamples) { leftOut.insert(sample.hash); continue; }
+			if (size / channels < kSampleHead + kSampleTail + kFrameBytes || RowSamples(row) % kFrameSamples || size % channels) { leftOut.insert(sample.hash); continue; }
 			Place place;
 			place.list = bank.list;
 			place.bank = bank.hash;
@@ -481,7 +526,7 @@ void install_samples()
 	{
 		if (pSample->places.empty())
 		{
-			rt_log("goldeneye: audio packs: no soundbank has a mono sample %08X%s, its file is left out", pSample->hash, leftOut.count(pSample->hash) ? " (it's stereo or of another kind)" : "");
+			rt_log("goldeneye: audio packs: no soundbank has a sample %08X%s, its file is left out", pSample->hash, leftOut.count(pSample->hash) ? " of a kind that can be replaced" : "");
 			continue;
 		}
 		for (size_t p = 0; p < g_packs.size(); ++p) g_counts[(int)p] += pSample->sounds[p] >= 0;
