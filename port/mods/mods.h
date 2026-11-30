@@ -1,6 +1,7 @@
 //mods: loose level files, the Mods and Level Select menus, a level's picture, custom weapons
 #pragma once
 #include "guest.h"
+#include <memory>
 
 namespace ge
 {
@@ -39,6 +40,16 @@ const std::vector<ModLevel>& modpack_files(int pack);
 bool modpack_vanilla(int pack); //the last pack, "Vanilla": no folder, no files, the game's own maps online
 void modpack_select(int pack); //its files in place of the installed pack's. in the menus, on the game's thread
 bool modpack_serves(int pack, uint32_t hash); //the game gets that pack's file of the hash now, whichever pack is installed
+
+//filelist.cpp
+//a row of one of the game's lists of files: the size that stays loaded, hash, version, flags,
+//where it starts in the list's .000 (and which .00N), its name
+struct ListRow { uint32_t size{}, hash{}, version{}, flags{}; std::vector<std::pair<uint32_t, uint32_t>> places; std::string name; };
+struct FileList { std::vector<ListRow> rows; uint16_t buildType{}, lists{}; };
+bool file_list_read(const std::vector<uint8_t>& bin, FileList& list); //a list file's bytes, false when it isn't one
+std::shared_ptr<std::vector<uint8_t>> file_list_write(const FileList& list);
+uint32_t game_file_list(const char* file); //the game's copy of a list ("filelist.bin", "file_com.bin"), 0 until it has read it
+int game_file_list_set(uint32_t list, const ListRow& row); //the row of its hash in the game's copy: -1 none, 1 the file is loaded now (it keeps what it has)
 
 //unzip.cpp
 bool unzip_pack(const std::string& zip, const std::string& folder); //a modpack's zip into its folder, when it changed

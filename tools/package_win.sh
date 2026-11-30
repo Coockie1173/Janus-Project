@@ -45,6 +45,8 @@ mkdir -p "$S/modpacks/default"
 for d in conflict team_conflict golden_gun black_box goldeneye heroes license_to_kill team_license_to_kill; do
     mkdir -p "$S/modpacks/default/$d"
 done
+#the audio packs' folder, empty (README, audiopacks)
+mkdir -p "$S/audiopacks"
 # Windows line ends for what Notepad and cmd read
 sed 's/$/\r/' port/package/win/README.txt > "$S/README.txt"
 printf 'The game goes here: start Janus-Project.exe and pick your GoldenEye 007 (SJBE52) disc image.\r\nWhen it is done this folder holds sys\\main.dol and files\\. See README.txt.\r\n' > "$S/game/PUT YOUR DISC HERE.txt"

@@ -969,6 +969,25 @@ its name: the name's pointer (the scoreboard's +0xC + 4 * slot) is one to "name 
 the call, the slot's player found by the controller's +0x998 (`PingOfSlot`).
 `show_ping` / `set_show_ping` are the setting (`GE_PING`).
 
+### sound/: `audiopacks.cpp`, `musx.cpp`, `soundfile.cpp` (and `mods/filelist.cpp`)
+
+Audio packs: `.wav` files in `audiopacks/PACK/` (or `PACK.zip`) named for the hash of a stream they
+replace. The streams (music, ambience, speech) are files of their own in `File_COM.000` and the
+languages' `.000`, MUSX v10 with IMA ADPCM data from `+0x800` (`musx.cpp`'s head has the format). The
+game plays one by a soundbank row (0x24 bytes in every bank's head: hash, samples, loop, rate, data
+end, loop's place), never by its header.
+
+| Function | What |
+|---|---|
+| `install_audio_packs` | before the game: reads the sound lists (`File_COM.bin`, `File_USA.bin`...), finds the packs, gives every replaced hash a slot behind the end of its `.000` (room for the biggest of its files), finds the bank rows of each (`FindBankRows`), makes the files of the packs that are on and writes the lists |
+| `audio_packs_frame` | each frame: a slot whose pack changed gets its file once it's made (a thread each) and its stream hasn't been read for a while (`Playing`: 1.5 refills at its rate, 3 s at least) |
+| `audio_packs_read(request)` | from `ge_file_read_start`: which stream a read is (the request's `+8` name, `+0x120` place), when it last read, `GE_TRACESOUND` logs a start (a read at `+0x800`) |
+| `Put` | the slot's row (the list on the disc before the game reads it, `game_file_list_set` after) and the bank rows (`PutBankRows`: on the disc, and `PatchLoadedRows` in MEM1/MEM2 for loaded banks) |
+| `musx_make` | a sound file as a stream: resampled to the stream's rate (windowed sinc), its channels mapped, as loud as the original (gated RMS, never clipping), IMA encoded, the header and loop set |
+| `musx_row_of`, `musx_row_set` | a bank row of a stream, and its length and loop set to a made stream's |
+| `sound_file_read` | `.wav` (8/16/24/32-bit PCM, float, extensible; the `smpl` chunk's loop) into floats |
+| `file_list_read`, `file_list_write`, `game_file_list`, `game_file_list_set` | the game's file lists (version 7), on the disc and the game's copy (shared with `mods.cpp`) |
+
 ### `ui/overlay.cpp`, `ui/dmw.cpp`, `ui/dmw.h`
 
 The debug overlay (F3), drawn with Dear ImGui on the renderer's thread through
@@ -1152,6 +1171,8 @@ Scripted input and memory tools (`debug.cpp`):
 | `GE_WATCH` | `"64:807807AC"` or `"64:*806EB698+FC"` who writes that word |
 | `GE_TRACEW`, `GE_PEEK` | addresses to log on change, or every half second |
 | `GE_RECORD=F`, `GE_REPLAY=F`, `GE_REPLAY_FPS=N`, `GE_REPLAY_FROM=N` | recorded input |
+| `GE_AUDIOPACKS=DIR`, `GE_AUDIOPACKS_OFF=a/b` | the audio packs' folder (`audiopacks/` by default), the packs that are off (the menu saves `LAUNCH_AUDIOPACKSOFF`) |
+| `GE_AUDIOPACKS_DUMP=DIR` | every stream an audio pack makes, as `DIR/HASH.sfx` (`tools/audio.py decode` reads one) |
 
 ## 6. Files read and written
 
@@ -1169,6 +1190,7 @@ Scripted input and memory tools (`debug.cpp`):
 | `*.dmw` in the project folder or `config/` | overlay | the watch list |
 | `build/crashes/` | crashdump | the dumps |
 | `build/scan.txt`, `build/scan-obj.txt`, `build/obj.txt` | debug | scan results |
+| `audiopacks/` (`audiopacks/.unzipped/` for the zips) | audiopacks | the audio packs, `pack.txt` in one (`about =`, `HASH volume V`, `HASH loudness off`) |
 
 ## 7. The launcher
 

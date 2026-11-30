@@ -66,6 +66,15 @@ int FunPacksRow()
 	return 0;
 }
 
+//the Audio row that opens the audio packs' page
+int AudioPacksRow()
+{
+	const auto& audio = g_pages[kAudio].rows;
+	for (size_t i = 0; i < audio.size(); ++i)
+		if (audio[i].label == "Audio Mods") return (int)i;
+	return 0;
+}
+
 //the Cheats row that opens the trigger page
 int TriggerRow()
 {
@@ -84,6 +93,7 @@ void back() {
     else if (g_page >= kGameplay && g_page <= kStartup) go(kEnhancements, g_page - kGameplay);
     else if (g_page == kBhop) go(kForFun, BhopRow());
     else if (g_page == kFunPacks) go(kForFun, FunPacksRow());
+    else if (g_page == kAudioPacks) go(kAudio, AudioPacksRow());
     else if (g_page == kTriggers) go(kCheats, TriggerRow());
     else go(kRoot, g_root_row);
 }

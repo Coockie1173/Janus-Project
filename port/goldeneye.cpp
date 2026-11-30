@@ -87,6 +87,7 @@ void each_frame(uint32_t frame) {
     pointer_frame(frame);
     net_frame();
     heap_frame();
+    audio_packs_frame();
     tas_frame(frame);
 }
 
@@ -107,6 +108,7 @@ void install() {
     install_ping();
     install_character();
     install_mods();
+    install_audio_packs();
     install_custom_weapons();
     install_custom_characters();
     install_weapon_previews();

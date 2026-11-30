@@ -66,6 +66,7 @@ void ReadStart(PPCContext& c)
 {
 	uint32_t fs = c.r[3];
 	uint32_t request = c.r[4];
+	audio_packs_read(request);
 	if (g_mode == Mode::fix)
 	{
 		Atomic(c, orig_read_start);

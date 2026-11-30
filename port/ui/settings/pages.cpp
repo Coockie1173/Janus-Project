@@ -372,7 +372,7 @@ void build_pages() {
     const struct { int page; const char* title; const char* about; } kEnhancementPages[] = {
         {kGameplay, "Gameplay", "Skipping cutscenes and movies, quick time events, checkpoints, tutorials, the level timer."},
         {kVisuals, "Visuals", "The colour filter, the bloom, flash grenades, the crosshair and the film grain."},
-        {kAudio, "Audio", "How sounds behind walls and on other floors are heard in multiplayer."},
+        {kAudio, "Audio", "How sounds behind walls and on other floors are heard in multiplayer, and audio mods in place of the game's music and sounds."},
         {kUnlocks, "Unlocks", "Missions, difficulties, online items and the unused extras menu."},
         {kStartup, "Startup", "What happens when the game starts: going online, the screens before the menu, crash reports."},
     };
@@ -456,6 +456,23 @@ void build_pages() {
 			packs.rows.push_back({modpack_name(pack), weapons.empty() ? "No custom weapons in this pack." : "Its weapons: " + weapons + ".",
 				[pack] { return std::string(randomizer_pack(pack) ? "On" : "Off"); }, [flip](int) { flip(); }, flip});
 		}
+	}
+
+	//the audio packs, as many on as you like
+	g_pages[kAudio].rows.push_back({"Audio Mods", audio_pack_count() ? "Packs of music and sounds in place of the game's own. They play as the game's would, through its volume, echo and 3D sound." :
+		"Packs of music and sounds in place of the game's own: put one (a folder or a .zip) in the audiopacks folder next to the game and start it again.", []
+	{
+		int on = 0;
+		for (int pack = 0; pack < audio_pack_count(); ++pack) on += audio_pack_on(pack);
+		return audio_pack_count() ? std::to_string(on) + " of " + std::to_string(audio_pack_count()) + " on" : std::string("None");
+	}, {}, [] { if (audio_pack_count()) go(kAudioPacks); }});
+	Page& audioPacks = g_pages[kAudioPacks];
+	audioPacks.title = "Audio Mods";
+	for (int pack = 0; pack < audio_pack_count(); ++pack)
+	{
+		auto flip = [pack] { set_audio_pack_on(pack, !audio_pack_on(pack)); g_dirty = true; };
+		audioPacks.rows.push_back({audio_pack_name(pack), audio_pack_about(pack) + " A sound that's playing changes the next time it starts.",
+			[pack] { return std::string(audio_pack_on(pack) ? "On" : "Off"); }, [flip](int) { flip(); }, flip});
 	}
 
     Page& screen = g_pages[kScreen];

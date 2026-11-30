@@ -44,6 +44,8 @@ mkdir -p "$S/modpacks/default"
 for d in conflict team_conflict golden_gun black_box goldeneye heroes license_to_kill team_license_to_kill; do
     mkdir -p "$S/modpacks/default/$d"
 done
+#the audio packs' folder, empty (README, audiopacks)
+mkdir -p "$S/audiopacks"
 cp port/package/linux/README.txt "$S/"
 chmod 755 "$S/Janus-Project"
 printf 'The game goes here: start ./Janus-Project and pick your GoldenEye 007 (SJBE52) disc image.\nWhen it is done this folder holds sys/main.dol and files/. See README.txt.\n' > "$S/game/PUT YOUR DISC HERE.txt"

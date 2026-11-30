@@ -297,6 +297,14 @@ void watches() {
         ImGui::SameLine();
         ImGui::TextDisabled("  frame %u   %zu watches", ld32(kFrameCount), g_watches.count());
         ImGui::Checkbox("player state on screen", &g_show_state);
+        //the hashes an audio pack replaces (port/sound/audiopacks.cpp)
+        std::string streams;
+        for (uint32_t hash : audio_streams_playing()) {
+            char text[12];
+            std::snprintf(text, sizeof text, "%s%08X", streams.empty() ? "" : " ", hash);
+            streams += text;
+        }
+        ImGui::TextDisabled("streams playing: %s", streams.empty() ? "none" : streams.c_str());
         if (!g_error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", g_error.c_str());
         ImGui::SetNextItemWidth(260);
         ImGui::InputTextWithHint("##filter", "filter (name or group)", g_filter, sizeof g_filter);
