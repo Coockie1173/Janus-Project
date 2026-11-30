@@ -162,6 +162,7 @@ ge_weapons_load        # the weapons table from o_guns.edb: the custom weapons' 
 ge_weapon_def_add      # a weapon definition into the map by id: the custom ones after the game's last
 ge_hash_find           # (hash, a file's list, its rows' size) -> the row's index or -1: traced for the custom weapons' hashes
 ge_weapon_poses        # every weapon's pose by its idle anim mode, once: the custom weapons' too
+ge_weapon_pose_find    # a weapon's pose by id: the custom weapons' from the port, the game's table has 32 places
 ge_loadout_give        # a network game's player gets its loadout's weapons: traced for the custom weapons
 ge_script_set          # an animscript object is given its script (file, hash): a custom weapon's scripts come from its own file
 ge_file_object         # a file with the section of one of its objects loaded: a custom gun's script is in its own file

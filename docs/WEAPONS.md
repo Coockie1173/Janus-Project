@@ -139,6 +139,11 @@ port hides the panel after it (its byte +0x1129).
 `ge_weapon_poses` (800FE3A0) makes, once, a pose for every definition's idle anim mode
 (09000765, aimed 090007A7) into a cache by id (806EBAD4). It walks the DOL table itself, so a
 weapon that isn't in it has no pose: neither the hands nor the gun are drawn.
+The cache is 32 slots (`*806EBAD4`, 16 bytes: id, a used byte at +4, a pose index by firing mode at
++5, aimed at +9) and a pool of 0x22 poses (`*806EBAD8`, 0xD0 each), both allocated by fn_8012E830 and
+its three twins; `ge_weapon_pose_find` (800FEAA0) looks one up. The game's weapons take 28 slots, so
+the port makes a custom weapon's slot in an empty one on the stack and keeps it itself, and answers
+the lookup for it. A custom weapon's poses are its base's, already in the pool.
 
 ### Online
 

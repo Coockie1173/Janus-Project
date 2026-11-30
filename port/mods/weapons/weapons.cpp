@@ -83,6 +83,8 @@ bool g_traceGives = false;
 PPCFunc orig_find = nullptr, orig_node_point = nullptr, orig_poses = nullptr, weapon_pose = nullptr;
 const uint32_t kPosesDue = 0x806E9460, kWeaponPose = 0x800FE680; //(r3, character, id, aimed, firing mode)
 const uint32_t kFiringModes = 3;
+const uint32_t kPoseSlots = 0x806EBAD4, kPoseSlotSize = 0x10, kPosePool = 0x806EBAD8, kPoseSize = 0xD0;
+PPCFunc orig_pose_find = nullptr;
 PPCFunc orig_load = nullptr, orig_def_add = nullptr, row_insert = nullptr, game_alloc = nullptr;
 uint32_t g_defs = 0; //the definitions made, one block
 
@@ -659,20 +661,32 @@ void WeaponPage(const PPCContext& c, uint32_t page)
 }
 
 //the poses of every weapon by its idle animation, made once for the definitions of the table:
-//the custom ones' as well, or the hands and the gun aren't drawn
+//the custom ones' as well, or the hands and the gun aren't drawn. the game keeps a weapon's pose
+//indices in a slot of 806EBAD4, 32 of them, and its own weapons take 28: the custom ones' slots
+//are made in an empty one on the stack and kept here instead (their poses are the base's, so
+//they find them in the pool and take no room in it)
+std::map<uint32_t, std::array<int8_t, 8>> g_poseSlots; //weapon id -> pose index by firing mode, then aimed by mode
+
 void Poses(PPCContext& c)
 {
 	const bool due = ld8(kPosesDue) != 0;
 	const uint32_t r3 = c.r[3], character = c.r[4];
 	orig_poses(c);
 	if (!due) return;
+	g_poseSlots.clear();
+	const uint32_t frame = c.r[1] - 0x80, slot = frame + 0x40;
+	st32(frame, c.r[1]);
+	const uint32_t slots = ld32(kPoseSlots);
 	for (const Weapon& w : g_weapons)
 	{
 		if (!DefOf(w.baseId) || !ld8(DefOf(w.baseId) + 0x24)) continue;
+		for (uint32_t at = 0; at < kPoseSlotSize; at += 4) st32(slot + at, 0);
+		st32(kPoseSlots, slot);
 		for (uint32_t mode = 0; mode < kFiringModes; ++mode)
 			for (uint32_t aimed = 0; aimed < 2; ++aimed)
 			{
 				PPCContext call = c;
+				call.r[1] = frame;
 				call.r[3] = r3;
 				call.r[4] = character;
 				call.r[5] = w.id;
@@ -680,7 +694,24 @@ void Poses(PPCContext& c)
 				call.r[7] = mode;
 				weapon_pose(call);
 			}
+		st32(kPoseSlots, slots);
+		auto& indices = g_poseSlots[w.id];
+		for (uint32_t i = 0; i < 8; ++i) indices[i] = (int8_t)ld8(slot + 5 + i);
+		if (!ld8(slot + 4)) indices.fill(-1);
+		if (g_trace) rt_log("goldeneye: weapons: %s's poses %d %d %d, aimed %d %d %d", w.name.c_str(), indices[0], indices[1], indices[2], indices[4], indices[5], indices[6]);
 	}
+}
+
+//a weapon's pose: a custom one's out of the slots kept above
+void PoseFind(PPCContext& c)
+{
+	const uint32_t id = c.r[4], aimed = c.r[5] & 0xFF, mode = c.r[6];
+	orig_pose_find(c);
+	if (c.r[3]) return;
+	const auto it = g_poseSlots.find(id);
+	if (it == g_poseSlots.end() || mode >= 4) return;
+	const int index = it->second[(aimed ? 4 : 0) + mode];
+	if (index >= 0) c.r[3] = ld32(kPosePool) + uint32_t(index) * kPoseSize;
 }
 
 //a player's loadout is given (from a copy on the stack). outside a modded game the others don't
@@ -964,6 +995,7 @@ void install_custom_weapons()
 	orig_def_add = ppc_hook("ge_weapon_def_add", DefAdd);
 	orig_poses = ppc_hook("ge_weapon_poses", Poses);
 	weapon_pose = ppc_lookup(kWeaponPose);
+	orig_pose_find = ppc_hook("ge_weapon_pose_find", PoseFind);
 	orig_loadout_give = ppc_hook("ge_loadout_give", LoadoutGive);
 	g_traceGives = std::getenv("GE_TRACEWEAPONS") != nullptr;
 	if (g_traceGives) orig_find = ppc_hook("ge_hash_find", Find);
@@ -985,7 +1017,7 @@ void install_custom_weapons()
 		orig_character_sound = ppc_hook("ge_character_sound", CharacterSound);
 		if (!orig_fire_sound || !orig_character_sound) rt_log("goldeneye: ge_weapon_fire_sound or ge_character_sound is not hooked in this build, custom weapons fire with their base's sound");
 	}
-	if (!game_alloc || !row_insert || !map_insert || !orig_load || !orig_def_add || !orig_poses || !weapon_pose || !orig_loadout_give || !orig_script_set || !orig_file_object || !orig_loadout_pick || !orig_slot_name || !get_file || !fix_up) rt_die("goldeneye: custom weapons are not hooked in this build");
+	if (!game_alloc || !row_insert || !map_insert || !orig_load || !orig_def_add || !orig_poses || !weapon_pose || !orig_pose_find || !orig_loadout_give || !orig_script_set || !orig_file_object || !orig_loadout_pick || !orig_slot_name || !get_file || !fix_up) rt_die("goldeneye: custom weapons are not hooked in this build");
 }
 
 } //namespace ge
