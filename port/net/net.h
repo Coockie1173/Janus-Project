@@ -1,6 +1,8 @@
 //online: the hosts file, the server's live patch, client-owned players
 #pragma once
 #include "guest.h"
+#include <utility>
+#include <vector>
 
 namespace ge
 {
@@ -19,6 +21,11 @@ bool show_ping();
 void set_show_ping(bool on);
 void net_write_number(PPCContext& c, uint32_t stream, uint32_t value, uint32_t most); //a ranged number 0..most into a player's state or a command (its stream)
 uint32_t net_read_number(PPCContext& c, uint32_t stream, uint32_t most, uint32_t otherwise); //and back, otherwise when it can't be read
+
+//estate.cpp
+void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes); //the server's live patch's (address, word) pokes: Mr. White's Estate's parts we know get their sites
+bool estate_poke(uint32_t at); //a poke into code done by estate.cpp
+uint32_t estate_text(uint32_t hash); //its name's text, 0 for another hash
 
 //owned.cpp
 void install_owned(); //client-owned players online

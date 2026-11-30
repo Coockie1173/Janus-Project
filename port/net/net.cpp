@@ -23,6 +23,8 @@ namespace ge {
 //  (client-owned players, owned.cpp, by its write of li r3, 0x58 at 801C50F8, or 0x68 for its
 //  second version with the sprint and falls)
 //- so is the welcome message (a GameText hash that becomes a bare "%s" for the server's popup)
+//- and Mr. White's Estate in Conflict (estate.cpp)
+//- a write of the word the code already has changes nothing (a patch's undoing of an older one)
 //- the rest (unknown code, the heap, anywhere else) is left out and logged
 //GE_PATCH_GAME_VERSION=hex takes patches of that game version (the local server's TEST ones),
 //GE_PATCH_FILE=a .bin is applied in place of what the server sent
@@ -60,6 +62,7 @@ const uint32_t kWelcomeCaveWords[]{ 0x7D6802A6, 0x2C040000, 0x41820040, 0x3C0043
 	0x9421FFF0, 0x480D7F78 };
 const uint32_t kWelcomeCaveEnd = kWelcomeCave + sizeof kWelcomeCaveWords;
 std::atomic<bool> g_welcome{ false };
+const Range kEstateCaves{ 0x80004000, 0x80006000 }; //its caves, in the .init's zeros
 
 bool In(uint32_t at, const Range& r) { return at >= r.from && at < r.to; }
 
@@ -112,6 +115,7 @@ void ApplyPatch(PPCContext& c)
 	{
 		rt_log("goldeneye: the server's live patch is for game version %08X, not %08X: left out (as a console does)", game, expected);
 		owned_from_patch(0);
+		estate_from_patch({});
 		g_welcome = false;
 		return;
 	}
@@ -134,6 +138,9 @@ void ApplyPatch(PPCContext& c)
 		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
 	}
 	const bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
+	std::vector<std::pair<uint32_t, uint32_t>> all;
+	for (uint32_t i = 0; i < pokes; ++i) all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
+	estate_from_patch(all);
 	static const bool log = std::getenv("GE_NETLOG") != nullptr;
 	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
@@ -145,6 +152,13 @@ void ApplyPatch(PPCContext& c)
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
 		else if (welcome && at == kWelcomeHook) { ++ours; what = "welcome message, done here"; }
 		else if (welcome && at >= kWelcomeCave && at < kWelcomeCaveEnd) { st32(at, word); ++ours; what = "welcome message's cave, made"; }
+		else if (estate_poke(at))
+		{
+			if (at >= kEstateCaves.from && at < kEstateCaves.to) st32(at, word); //its name's text is read from there
+			++ours;
+			what = "Mr. White's Estate, done here";
+		}
+		else if (InAny(at, kDolCode) && ld32(at) == word) { ++ours; what = "the code's own word, nothing to do"; }
 		else if (InAny(at, kDolCode)) { ++code; what = "left out (code)"; }
 		else { ++elsewhere; what = "left out (not the dol's)"; }
 		if (log || (what[0] == 'l' && logged < kMaxPokesLogged))
@@ -164,7 +178,8 @@ void ApplyPatch(PPCContext& c)
 
 uint32_t net_text(uint32_t hash)
 {
-	return g_welcome && hash == kWelcomeHash ? kWelcomeTemplate : 0;
+	if (g_welcome && hash == kWelcomeHash) return kWelcomeTemplate;
+	return estate_text(hash);
 }
 
 //a player's state goes out in parts (fn_801266A0 gathers them, fn_80126FC0 writes, fn_80128300

@@ -1,5 +1,5 @@
 diff --git a/recomp/__main__.py b/recomp/__main__.py
-index db1b158..5f0cc97 100644
+index db1b158..1d41f61 100644
 --- a/recomp/__main__.py
 +++ b/recomp/__main__.py
 @@ -22,6 +22,7 @@ boundaries and the hook names. The generated code needs wiikit/runtime/ppc.h.
@@ -10,11 +10,50 @@ index db1b158..5f0cc97 100644
  import time
  
  from .. import cw
-@@ -154,7 +155,52 @@ def hook_names(img, files, log=print):
-     return hooks, syms
+@@ -126,22 +127,28 @@ HOOKS_HEAD = """// Replaceable functions. Each has a slot the runtime can fill (
  
  
+ def hook_names(img, files, log=print):
+-    """({addr: name} of hookable functions, [(name, addr)] of data symbols).
++    """({addr: name} of hookable functions, [(name, addr)] of data symbols, {addr} of sites).
+ 
+     A hook file lists one function name per line; `@name` asks for a data
+-    symbol's address instead; `#` starts a comment. Names the executable
+-    lacks are reported and skipped."""
++    symbol's address instead; `at ADDR` (hex) gives the instruction there a
++    site: a slot the runtime can fill (ppc_site) with code that runs before
++    the instruction, every time it is reached (a function with a site keeps
++    its registers in the context, recomp/gprlive.py); `#` starts a comment.
++    Names the executable lacks are reported and skipped."""
+     by_name = {}
+     for s in img.symbols:
+         if s.name and s.name not in by_name:
+             by_name[s.name] = s
+-    hooks, syms = {}, []
++    hooks, syms, sites = {}, [], set()
+     for path in files:
+         with open(path, encoding="utf-8") as f:
+             for line in f:
+                 name = line.split("#")[0].strip()
+                 if not name:
+                     continue
++                if name.startswith("at "):
++                    sites.add(int(name[3:].strip(), 16))
++                    continue
+                 data = name.startswith("@")
+                 name = name.lstrip("@")
+                 s = by_name.get(name)
+@@ -151,14 +158,59 @@ def hook_names(img, files, log=print):
+                     syms.append((name, s.addr))
+                 else:
+                     hooks[s.addr] = name
+-    return hooks, syms
+-
+-
 -def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(), log=print):
++    return hooks, syms, sites
++
++
 +_CMP_RE = re.compile(r"^cr_cmp_([su])\(c, (\d), (.*), ([^,]*)\);$")
 +_RC_RE = re.compile(r" ?\bcr0_rc\(c, ([^;]*)\);")
 +_CR_READ = re.compile(r"c\.cr\[(\d+)\]")
@@ -64,7 +103,12 @@ index db1b158..5f0cc97 100644
      t0 = time.time()
      prog = Program(img, log=log)
      entries = set(prog.entries)
-@@ -177,28 +223,68 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
+-    hooks, syms = hook_names(img, hook_files, log)
++    hooks, syms, sites = hook_names(img, hook_files, log)
+     missing = [a for a in hooks if a not in entries]
+     for a in missing:
+         log(f"  hook: {hooks.pop(a)} at {a:08X} is not a function entry")
+@@ -177,28 +229,71 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
          files.append(name)
          buf, count, idx = [], 0, idx + 1
  
@@ -72,7 +116,7 @@ index db1b158..5f0cc97 100644
 +    _RAM = re.compile(r"\b((?:ld|st)(?:8|16|32|64|fs)|psq_load|psq_store)\(((?:c, \d+, )?)\(c\.r\[(1|2|13)\] ([+-]) 0x")
 +    # every instruction's C++ first: the CR bits a compare must store are those read
 +    # again, here or in another function (crlive.py), and that is read off the code
-+    emitted = {}
++    emitted, sited = {}, set()
      for e in prog.entries:
          unit, body = prog.body(e)
          fn = FnCtx(prog, e, entries, next((m for m in modules if m.contains(e)), None))
@@ -92,6 +136,9 @@ index db1b158..5f0cc97 100644
 +            code = [_RAM.sub(r"\1r(\2(c.r[\3] \4 0x", x) for x in code]
 +            if any("c.r[1] = " in x for x in code):     # the stack pointer: see PPC_COMMIT
 +                code = code + ["PPC_COMMIT(c.r[1]);"]
++            if a in sites:
++                code = [f"if (g_site_{a:08X}) g_site_{a:08X}(c);"] + code
++                sited.add(a)
 +            rows.append(code)
 +        emitted[e] = rows
 +    cr = None
@@ -141,16 +188,26 @@ index db1b158..5f0cc97 100644
          lines.append("}\n")
          buf.append("\n".join(lines))
          count += len(body)
-@@ -211,7 +297,7 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
+@@ -206,12 +301,17 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
+         if count >= per_file:
+             flush()
+     flush()
++    for a in sorted(sites - sited):
++        log(f"  site: {a:08X} is not an instruction of any function")
++    sites &= sited
+ 
+     with Out(os.path.join(out, "funcs.h")) as f:
          f.write("#pragma once\n#include \"ppc.h\"\n\n")
          f.write("extern uint32_t g_rso_base[];   // where each RSO module is loaded (rso.cpp)\n\n")
++        for a in sorted(sites):
++            f.write(f"extern PPCFunc g_site_{a:08X};   // run before the instruction (ppc_site)\n")
          for e in prog.entries:
 -            f.write(f"void {E.fname(e)}(PPCContext& c);\n")
 +            f.write(f"void {E.fname(e)}(PPC_CTX c);\n")
      with Out(os.path.join(out, "table.cpp")) as f:
          f.write('#include "funcs.h"\n#include <cstddef>\n\n')
          f.write("extern const PPCFuncEntry g_ppc_funcs[] = {\n")
-@@ -223,9 +309,9 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
+@@ -223,9 +323,9 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
          f.write(HOOKS_HEAD)
          for a, name in sorted(hooks.items()):
              f.write(f"// {name}\n"
@@ -162,7 +219,29 @@ index db1b158..5f0cc97 100644
                      f"else orig_{a:08X}(c); }}\n\n")
          f.write("extern const PPCHook g_ppc_hooks[] = {\n")
          for a, name in sorted(hooks.items()):
-@@ -315,6 +401,16 @@ def main():
+@@ -235,6 +335,12 @@ def generate(img, out, per_file=8000, comments=True, hook_files=(), modules=(),
+         for name, a in syms:
+             f.write(f'    {{"{name}", 0x{a:08X}u}},\n')
+         f.write("    {nullptr, 0}\n};\n")
++        for a in sorted(sites):
++            f.write(f"PPCFunc g_site_{a:08X};\n")
++        f.write("extern const PPCSite g_ppc_sites[] = {\n")
++        for a in sorted(sites):
++            f.write(f"    {{0x{a:08X}u, &g_site_{a:08X}}},\n")
++        f.write("    {0, nullptr}\n};\n")
+     with Out(os.path.join(out, "symbols.tsv")) as f:
+         # the units as wiikit.dol --symbols writes them: names for the
+         # runtime's logs (wiiboot --symbols), discovery's and the modules' too
+@@ -281,7 +387,7 @@ endif()
+         f"instructions     {n_ins}",
+         f"switch tables    {len(prog.tables)} resolved, {prog.unresolved_tables} unresolved",
+         f"bad targets      {len(prog.bad_targets)}",
+-        f"hooks            {len(hooks)} functions, {len(syms)} data symbols",
++        f"hooks            {len(hooks)} functions, {len(syms)} data symbols, {len(sites)} sites",
+         f"unsupported      {unsupported or 'none'}",
+         f"files            {len(files)}",
+         f"time             {time.time() - t0:.1f} s",
+@@ -315,6 +421,16 @@ def main():
      ap.add_argument("--symbols", metavar="TSV",
                      help="names for a stripped executable (addr, ..., name); its functions "
                           "are found by discovery (recomp/discover.py)")
@@ -179,7 +258,7 @@ index db1b158..5f0cc97 100644
      a = ap.parse_args()
      img = Image(a.image)
      modules, module_names = [], {}
-@@ -328,7 +424,9 @@ def main():
+@@ -328,7 +444,9 @@ def main():
              names.setdefault(v, n)
          symbolise(img, names)
      generate(img, a.out, a.per_file, not a.no_comments,
@@ -828,10 +907,10 @@ index e7189b8..2ffec1e 100644
          upd = f" c.r[{f['A']}] = ea;" if op.endswith("ux") else ""
 diff --git a/recomp/gprlive.py b/recomp/gprlive.py
 new file mode 100644
-index 0000000..01cf777
+index 0000000..1bc623a
 --- /dev/null
 +++ b/recomp/gprlive.py
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,248 @@
 +"""Guest GPRs as C++ locals, written to the context only where something else reads them.
 +
 +Every recompiled function works on c.r[n]. The context is `restrict`, so between calls the
@@ -873,7 +952,8 @@ index 0000000..01cf777
 +back from the context after such a call, see runtime/state.cpp). The runtime's own callers
 +of guest code (callbacks, a thread's entry) read r3/r4 and the callee-saved registers.
 +r1 stays in the context (an interrupt reads it: PPC_COMMIT); ppc_lswx/ppc_stswx address
-+registers by number, and a function with them keeps all of its in the context.
++registers by number, and a function with them keeps all of its in the context, as does one
++with a site (a port's code before an instruction, which may read or write any register).
 +"""
 +import re
 +
@@ -896,7 +976,7 @@ index 0000000..01cf777
 +STACK = _bits(1)
 +
 +_REF = re.compile(r"c\.r\[(\d+)\]")
-+_OPAQUE = ("ppc_lswx(", "ppc_stswx(")
++_OPAQUE = ("ppc_lswx(", "ppc_stswx(", "g_site_")         # a site may read or write any register
 +
 +
 +_REF_OR_END = re.compile(r"c\.r\[(\d+)\]|;")
@@ -1508,10 +1588,10 @@ index 3941f3b..621bb0b 100644
      st32(0x80003154, 0xDEADBEEF);
      st32(0x80003158, 0x0000FF16);                  // DDR vendor
 diff --git a/runtime/core.cpp b/runtime/core.cpp
-index d0baebf..030c684 100644
+index d0baebf..8ad86ad 100644
 --- a/runtime/core.cpp
 +++ b/runtime/core.cpp
-@@ -11,6 +11,7 @@
+@@ -11,17 +11,32 @@
  #include <mutex>
  #include <sstream>
  #include <unordered_map>
@@ -1519,7 +1599,11 @@ index d0baebf..030c684 100644
  #include <vector>
  
  extern const PPCFuncEntry g_ppc_funcs[];
-@@ -21,7 +22,20 @@ extern const PPCSymbol g_ppc_symbols[];
+ extern const size_t g_ppc_nfuncs;
+ extern const PPCHook g_ppc_hooks[];
+ extern const PPCSymbol g_ppc_symbols[];
++extern const PPCSite g_ppc_sites[];
+ 
  uint8_t* g_mem = nullptr;
  thread_local PPCContext* t_ppc = nullptr;
  
@@ -1540,7 +1624,7 @@ index d0baebf..030c684 100644
      size_t lo = 0, hi = g_ppc_nfuncs;
      while (lo < hi) {
          size_t mid = (lo + hi) / 2;
-@@ -29,7 +43,7 @@ PPCFunc ppc_lookup(uint32_t addr) {
+@@ -29,7 +44,7 @@ PPCFunc ppc_lookup(uint32_t addr) {
      }
      if (lo < g_ppc_nfuncs && g_ppc_funcs[lo].addr == addr) return g_ppc_funcs[lo].fn;
      // a loaded RSO module's code: recompiled at a virtual address
@@ -1549,7 +1633,7 @@ index d0baebf..030c684 100644
      return nullptr;
  }
  
-@@ -62,7 +76,7 @@ void count_icall(ICalls& ic, uint32_t addr) {
+@@ -62,7 +77,7 @@ void count_icall(ICalls& ic, uint32_t addr) {
  }
  }  // namespace
  
@@ -1558,7 +1642,20 @@ index d0baebf..030c684 100644
      if (ICalls* ic = icalls()) count_icall(*ic, addr);
      PPCFunc f = ppc_lookup(addr);
      if (!f) {
-@@ -86,6 +100,17 @@ std::vector<Layer>& layers() { static std::vector<Layer> v; return v; }   // fil
+@@ -79,6 +94,12 @@ PPCFunc ppc_hook(const char* name, PPCFunc fn) {
+     return nullptr;
+ }
+ 
++bool ppc_site(uint32_t addr, PPCFunc fn) {
++    for (const PPCSite* s = g_ppc_sites; s->slot; ++s)
++        if (s->addr == addr) { *s->slot = fn; return true; }
++    return false;
++}
++
+ namespace {
+ struct Layer { const char* name; void (*install)(); };
+ std::vector<Layer>& layers() { static std::vector<Layer> v; return v; }   // filled during static init
+@@ -86,6 +107,17 @@ std::vector<Layer>& layers() { static std::vector<Layer> v; return v; }   // fil
  
  RtGameLayer::RtGameLayer(const char* name, void (*install)()) { layers().push_back({name, install}); }
  
@@ -1576,7 +1673,7 @@ index d0baebf..030c684 100644
  void rt_game_install() {
      for (const Layer& l : layers()) {
          rt_log("wiiboot: game layer %s", l.name);
-@@ -159,14 +184,14 @@ uint32_t ppc_lc_dma(uint32_t dma_u, uint32_t dma_l) {
+@@ -159,14 +191,14 @@ uint32_t ppc_lc_dma(uint32_t dma_u, uint32_t dma_l) {
      return dma_l & ~2u;
  }
  
@@ -1593,7 +1690,7 @@ index d0baebf..030c684 100644
      for (uint32_t i = 0; i < n; ++i)
          st8(ea + i, (uint8_t)(c.r[(rs + i / 4) & 31] >> (24 - 8 * (i % 4))));
  }
-@@ -223,20 +248,38 @@ std::string rt_name(uint32_t a) {
+@@ -223,20 +255,38 @@ std::string rt_name(uint32_t a) {
      return buf;
  }
  
@@ -1635,7 +1732,7 @@ index d0baebf..030c684 100644
          uint32_t lr = ld32(next + 4);
          std::fprintf(out, "  %08X  %s\n", lr, rt_name(lr).c_str());
          sp = next;
-@@ -244,13 +287,15 @@ void rt_backtrace(const PPCContext& c, FILE* out, int max) {
+@@ -244,13 +294,15 @@ void rt_backtrace(const PPCContext& c, FILE* out, int max) {
  }
  
  [[noreturn]] void rt_die(const char* fmt, ...) {
@@ -3633,6 +3730,17 @@ index 7943c4d..4e5b980 100644
      return k;
  }
  
+diff --git a/runtime/hooks.txt b/runtime/hooks.txt
+index 8463d7e..e2acffc 100644
+--- a/runtime/hooks.txt
++++ b/runtime/hooks.txt
+@@ -1,5 +1,6 @@
+ # Functions the runtime may replace (ppc_hook). The recompiler gives each a
+ # slot; an empty slot runs the recompiled code. `@name` asks for a data symbol.
++# `at ADDR` (a game's list) gives one instruction a site (ppc_site): code run before it.
+ # Names the executable lacks are skipped, so this list serves every game.
+ 
+ # the OS: guest threads run on host threads, one at a time (os.cpp)
 diff --git a/runtime/hw.cpp b/runtime/hw.cpp
 index c53d227..4ebd5ef 100644
 --- a/runtime/hw.cpp
@@ -5801,7 +5909,7 @@ index aa1274e..3003c6b 100644
  void watch_main(int seconds) {
      for (;;) {
 diff --git a/runtime/ppc.h b/runtime/ppc.h
-index 99351d5..52dfaae 100644
+index 99351d5..c055cc0 100644
 --- a/runtime/ppc.h
 +++ b/runtime/ppc.h
 @@ -22,12 +22,16 @@
@@ -5821,7 +5929,7 @@ index 99351d5..52dfaae 100644
  #define PPC_NOINLINE __attribute__((noinline))
  #endif
  
-@@ -45,6 +49,17 @@ struct PPCContext {
+@@ -45,22 +49,35 @@ struct PPCContext {
      uint32_t reserve;   // lwarx reservation address
  };
  
@@ -5839,7 +5947,13 @@ index 99351d5..52dfaae 100644
  typedef void (*PPCFunc)(PPCContext&);
  
  // The generated tables: address -> function, replaceable functions, named data.
-@@ -57,10 +72,11 @@ struct RsoModule { const char* name; uint32_t vbase; uint32_t size; };
+ struct PPCFuncEntry { uint32_t addr; PPCFunc fn; };
+ struct PPCHook { const char* name; uint32_t addr; PPCFunc orig; PPCFunc* slot; };
+ struct PPCSymbol { const char* name; uint32_t addr; };
++struct PPCSite { uint32_t addr; PPCFunc* slot; };
+ // An RSO module recompiled with the executable: its name (the header's) and
+ // where the recompiler linked it (wiikit/rso.py, runtime/rso.cpp).
+ struct RsoModule { const char* name; uint32_t vbase; uint32_t size; };
  
  // ---- services provided by the runtime ------------------------------------------------
  extern uint8_t* g_mem;
@@ -5855,7 +5969,7 @@ index 99351d5..52dfaae 100644
  uint32_t ppc_mmio_read(uint32_t addr, int size);
  void     ppc_mmio_write(uint32_t addr, uint32_t value, int size);
  uint32_t ppc_io_read(uint32_t addr, int size);              // any address >= 0xC0000000
-@@ -69,8 +85,8 @@ uint64_t ppc_timebase();
+@@ -69,8 +86,8 @@ uint64_t ppc_timebase();
  void     ppc_mttb(int upper, uint32_t v);
  void     ppc_mtdec(uint32_t v);
  uint32_t ppc_mfdec();
@@ -5866,7 +5980,17 @@ index 99351d5..52dfaae 100644
  uint32_t ppc_lc_dma(uint32_t dma_u, uint32_t dma_l);        // mtspr DMA_L: the locked cache's DMA; returns DMA_L
  void     ppc_wpar_write(uint32_t wpar);                     // mtspr WPAR: the gather buffer's partial burst dropped
  extern uint32_t g_ppc_spr[1024];                            // the processor's own SPRs (HID0/1/2/4, WPAR, DMA)
-@@ -85,14 +101,20 @@ uint32_t ppc_symbol(const char* name);                      // 0 if not in the l
+@@ -79,20 +96,30 @@ extern uint32_t g_ppc_spr[1024];                            // the processor's o
+ // returns the recompiled original, or nullptr if the executable lacks it.
+ PPCFunc  ppc_hook(const char* name, PPCFunc fn);
+ uint32_t ppc_symbol(const char* name);                      // 0 if not in the list
++// Run fn before the instruction at addr, each time it is reached (an `at ADDR` line of the
++// hook list: a patch's branch to its own code, done by the port). fn may change any register
++// and the CR bits the instructions after it read. false if the code has no such site.
++bool     ppc_site(uint32_t addr, PPCFunc fn);
+ 
+ // ---- interrupts --------------------------------------------------------------------
+ // Nonzero when an interrupt may be ready. Recompiled code checks it at every
  // backward branch and whenever it sets MSR[EE]; the runtime then delivers
  // whatever is pending, if MSR[EE] allows, through the guest's own handlers.
  extern std::atomic<uint32_t> g_ppc_pending;
@@ -5890,7 +6014,7 @@ index 99351d5..52dfaae 100644
      if (v & 0x8000u) PPC_POLL(c);
  }
  
-@@ -100,39 +122,62 @@ static inline void ppc_mtmsr(PPCContext& c, uint32_t v) {
+@@ -100,39 +127,62 @@ static inline void ppc_mtmsr(PPCContext& c, uint32_t v) {
  // Below 0xC0000000 the guest address indexes host memory directly (MEM1 at
  // 0x80000000, MEM2 at 0x90000000). Above it, ppc_io_*: the uncached mirrors
  // (0xC0000000, 0xD0000000), the hardware (0xCC000000-0xCDFFFFFF: GX FIFO
@@ -5964,7 +6088,7 @@ index 99351d5..52dfaae 100644
  static inline void ppc_dcbz(uint32_t ea) {
      ea &= ~31u;
      for (int i = 0; i < 32; i += 4) st32(ea + i, 0);
-@@ -153,6 +198,11 @@ static inline double   as_f64(uint64_t u) { double d; std::memcpy(&d, &u, 8); re
+@@ -153,6 +203,11 @@ static inline double   as_f64(uint64_t u) { double d; std::memcpy(&d, &u, 8); re
  static inline uint64_t as_u64(double d)   { uint64_t u; std::memcpy(&u, &d, 8); return u; }
  static inline float    as_f32(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
  static inline uint32_t as_u32(float f)    { uint32_t u; std::memcpy(&u, &f, 4); return u; }
@@ -5976,7 +6100,7 @@ index 99351d5..52dfaae 100644
  
  // ---- condition register -------------------------------------------------------------
  static inline void cr_set(PPCContext& c, int field, bool lt, bool gt, bool eq, bool so) {
-@@ -165,6 +215,8 @@ static inline void cr_cmp_s(PPCContext& c, int field, int32_t a, int32_t b) {
+@@ -165,6 +220,8 @@ static inline void cr_cmp_s(PPCContext& c, int field, int32_t a, int32_t b) {
  static inline void cr_cmp_u(PPCContext& c, int field, uint32_t a, uint32_t b) {
      cr_set(c, field, a < b, a > b, a == b, c.xer_so);
  }
@@ -5985,7 +6109,7 @@ index 99351d5..52dfaae 100644
  static inline void cr0_rc(PPCContext& c, uint32_t v) { cr_cmp_s(c, 0, (int32_t)v, 0); }
  static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPSCR[FX FEX VX OX]
      uint32_t f = c.fpscr;
-@@ -172,7 +224,7 @@ static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPS
+@@ -172,7 +229,7 @@ static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPS
  }
  static inline uint32_t mfcr(const PPCContext& c) {
      uint32_t v = 0;
@@ -5994,7 +6118,7 @@ index 99351d5..52dfaae 100644
      return v;
  }
  static inline void mtcrf(PPCContext& c, uint32_t crm, uint32_t v) {
-@@ -217,6 +269,7 @@ static inline bool trap_cond(uint32_t to, uint32_t a, uint32_t b) {
+@@ -217,6 +274,7 @@ static inline bool trap_cond(uint32_t to, uint32_t a, uint32_t b) {
  
  // ---- floating point -------------------------------------------------------------------
  static inline double rs(double x) { return (double)(float)x; }     // round to single
@@ -6002,7 +6126,7 @@ index 99351d5..52dfaae 100644
  static inline void fp_single(PPCContext& c, int d, double v) {      // single ops fill ps0 and ps1
      double r = rs(v); c.f[d] = r; c.ps1[d] = r;
  }
-@@ -278,13 +331,50 @@ static inline void ps_quant(uint32_t type, int scale, uint32_t ea, double v, int
+@@ -278,13 +336,50 @@ static inline void ps_quant(uint32_t type, int scale, uint32_t ea, double v, int
  }
  static inline int gqr_scale(uint32_t s6) { return (int)(s6 & 0x20 ? s6 | ~0x3Fu : s6); }
  static inline void psq_load(PPCContext& c, int d, uint32_t ea, int w, int i) {
@@ -6580,7 +6704,7 @@ index 0000000..5f20bc9
 +    return true;
 +}
 diff --git a/runtime/video.cpp b/runtime/video.cpp
-index 5726093..0a6b3cf 100644
+index 5726093..deb498b 100644
 --- a/runtime/video.cpp
 +++ b/runtime/video.cpp
 @@ -46,7 +46,7 @@ constexpr int EFB_W = 640, EFB_H = 528;
@@ -8456,7 +8580,16 @@ index 5726093..0a6b3cf 100644
          char name[64];
          std::snprintf(name, sizeof name, "/frame_%06llu.png", (unsigned long long)cnt.presents);
          write_png(std::string(opt.dump_dir) + name, ww, wh, flip.data());
-@@ -1317,7 +2505,6 @@ void setup() {
+@@ -1300,6 +2488,8 @@ void present() {
+ 
+ void setup() {
+     glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
++    // WIIKIT_DEPTHCLAMP=1: depth clamped, not clipped (2D quads sit on the near plane, z/w exactly 0)
++    if (std::getenv("WIIKIT_DEPTHCLAMP")) { glEnable(GL_DEPTH_CLAMP); rt_log("video: depth clamp on"); }
+     glDisable(GL_DITHER);
+     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+@@ -1317,7 +2507,6 @@ void setup() {
      glNamedFramebufferTexture(efb_fbo, GL_DEPTH_ATTACHMENT, efb_dep, 0);
      if (glCheckNamedFramebufferStatus(efb_fbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
          rt_die("video: the EFB framebuffer is incomplete");
@@ -8464,7 +8597,7 @@ index 5726093..0a6b3cf 100644
      glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
      glClearColor(0, 0, 0, 1);
      glClearDepth(1.0);
-@@ -1327,45 +2514,25 @@ void setup() {
+@@ -1327,45 +2516,25 @@ void setup() {
      const GLbitfield map = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
      glNamedBufferStorage(vbo, VBO_CAP, nullptr, map);
      vbo_ptr = static_cast<uint8_t*>(glMapNamedBufferRange(vbo, 0, VBO_CAP, map));
@@ -8527,7 +8660,7 @@ index 5726093..0a6b3cf 100644
  
      copy_prog = link(FULLSCREEN_VS, COPY_FS);
      if (!copy_prog) rt_die("video: the EFB copy program does not build");
-@@ -1377,6 +2544,7 @@ void setup() {
+@@ -1377,6 +2546,7 @@ void setup() {
  
  // ---- the game's side ------------------------------------------------------------------------------
  bool video_enabled() { return opt.enabled; }
@@ -8535,7 +8668,7 @@ index 5726093..0a6b3cf 100644
  void video_configure(const VideoOptions& o) { opt = o; S = std::max(1, o.scale); }
  
  VideoPerf g_vperf;
-@@ -1394,7 +2562,7 @@ bool video_submit(std::vector<uint8_t>& rec, int frames, int wait_ms) {
+@@ -1394,7 +2564,7 @@ bool video_submit(std::vector<uint8_t>& rec, int frames, int wait_ms) {
      else ok = q_space.wait_for(lk, std::chrono::milliseconds(wait_ms), room);
      if (g_vperf_on) g_vperf.wait += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
      if (!ok) return false;
@@ -8544,7 +8677,7 @@ index 5726093..0a6b3cf 100644
      q_frames += frames;
      // a buffer the renderer is done with, capacity and pages kept: fresh
      // allocations of megabytes a frame cost page faults and copies as they grow
-@@ -1424,7 +2592,7 @@ bool video_efb_read(std::vector<uint32_t>& argb, std::vector<uint32_t>& z) {
+@@ -1424,7 +2594,7 @@ bool video_efb_read(std::vector<uint32_t>& argb, std::vector<uint32_t>& z) {
      // the console's CPU takes its interrupts while it waits: so does this wait
      while (!rb_ready) {
          rb_cv.wait_for(lk, std::chrono::milliseconds(1));
@@ -8553,7 +8686,7 @@ index 5726093..0a6b3cf 100644
              lk.unlock();
              ppc_poll(*t_ppc);
              lk.lock();
-@@ -1447,7 +2615,7 @@ bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
+@@ -1447,7 +2617,7 @@ bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
      if (wake) SDL_SignalSemaphore(wake);
      while (!rb_ready) {                              // taking interrupts meanwhile, as video_efb_read
          rb_cv.wait_for(lk, std::chrono::milliseconds(1));
@@ -8562,7 +8695,7 @@ index 5726093..0a6b3cf 100644
              lk.unlock();
              ppc_poll(*t_ppc);
              lk.lock();
-@@ -1462,6 +2630,50 @@ std::atomic<bool> want_relative{false};
+@@ -1462,6 +2632,50 @@ std::atomic<bool> want_relative{false};
  std::mutex motion_mx;
  float motion_x = 0, motion_y = 0;
  void video_set_relative_mouse(bool on) { want_relative = on; }
@@ -8613,7 +8746,7 @@ index 5726093..0a6b3cf 100644
  void video_take_mouse_motion(float& dx, float& dy) {
      std::lock_guard<std::mutex> lk(motion_mx);
      dx = motion_x; dy = motion_y;
-@@ -1473,12 +2685,36 @@ PadState video_pad() {
+@@ -1473,12 +2687,36 @@ PadState video_pad() {
      return pad;
  }
  ClassicState video_classic(int chan) {
@@ -8650,7 +8783,7 @@ index 5726093..0a6b3cf 100644
  void video_retrace() {
      retraces.fetch_add(1);
      if (wake) SDL_SignalSemaphore(wake);
-@@ -1497,15 +2733,25 @@ void video_run(const char* title) {
+@@ -1497,15 +2735,25 @@ void video_run(const char* title) {
      // fullscreen is SDL's borderless one at the desktop's mode: the other
      // windows stay, and the picture keeps its shape with bars at the sides
      int w0 = opt.window_w ? opt.window_w : (opt.widescreen ? 1280 : 960), h0 = opt.window_h ? opt.window_h : 720;
@@ -8677,7 +8810,7 @@ index 5726093..0a6b3cf 100644
      rt_log("video: %s, %s", (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
      if (debug) {
          glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
-@@ -1514,10 +2760,17 @@ void video_run(const char* title) {
+@@ -1514,10 +2762,17 @@ void video_run(const char* title) {
      wake = SDL_CreateSemaphore(0);
      load_keys(opt.keys.empty() ? std::string("keys.txt") : opt.keys);
      if (opt.scale <= 0) {
@@ -8697,7 +8830,7 @@ index 5726093..0a6b3cf 100644
          float aspect = opt.widescreen ? 16.0f / 9 : 4.0f / 3;
          float sh = std::min((float)wh, (float)ww / aspect);
          S = std::clamp((int)std::ceil(sh / 480 - 0.01f), 1, 4);
-@@ -1529,11 +2782,17 @@ void video_run(const char* title) {
+@@ -1529,11 +2784,17 @@ void video_run(const char* title) {
      uint64_t frames_then = 0;
      uint32_t seen = retraces.load();
      std::string base_title = title;
@@ -8715,7 +8848,7 @@ index 5726093..0a6b3cf 100644
              if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
              if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
              // F11 or Alt+Enter: fullscreen and back
-@@ -1560,7 +2819,23 @@ void video_run(const char* title) {
+@@ -1560,7 +2821,23 @@ void video_run(const char* title) {
              }
          }
          auto now = Clock::now();
@@ -8739,7 +8872,7 @@ index 5726093..0a6b3cf 100644
          if (quit) {
              rt_log("video: %llu frames, %llu presents, %llu draws, %llu programs (%llu linked, %llu from the shader cache)",
                     (unsigned long long)cnt.frames, (unsigned long long)cnt.presents,
-@@ -1574,6 +2849,40 @@ void video_run(const char* title) {
+@@ -1574,6 +2851,40 @@ void video_run(const char* title) {
          {
              bool rel = want_relative && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
              if (rel != SDL_GetWindowRelativeMouseMode(win)) SDL_SetWindowRelativeMouseMode(win, rel);
@@ -8780,7 +8913,7 @@ index 5726093..0a6b3cf 100644
              float dx = 0, dy = 0;
              SDL_GetRelativeMouseState(&dx, &dy);
              if (rel) {
-@@ -1592,12 +2901,20 @@ void video_run(const char* title) {
+@@ -1592,12 +2903,20 @@ void video_run(const char* title) {
                  double vtx = ms(g_vperf.vtx), tex = ms(g_vperf.tex), wait = ms(g_vperf.wait), draw = ms(g_vperf.draw),
                         pres = ms(g_vperf.present);
                  rt_log("perf: %.1f fps; frame %.1f ms; game thread: vertices %.1f, textures %.1f, waiting for the renderer %.1f; "
@@ -8802,7 +8935,7 @@ index 5726093..0a6b3cf 100644
          for (int k = 0; k < 16; ++k) {
              Chunk c;
              {
-@@ -1608,7 +2925,10 @@ void video_run(const char* title) {
+@@ -1608,7 +2927,10 @@ void video_run(const char* title) {
              }
              if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
              auto te = Clock::now();
@@ -8813,7 +8946,7 @@ index 5726093..0a6b3cf 100644
              if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
              {
                  std::lock_guard<std::mutex> lk(qmx);
-@@ -1619,15 +2939,98 @@ void video_run(const char* title) {
+@@ -1619,15 +2941,98 @@ void video_run(const char* title) {
              q_space.notify_all();
              busy = true;
              if (retraces.load() != seen) break;

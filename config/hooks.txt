@@ -1,6 +1,7 @@
 # GoldenEye 007 (SJBE52): functions port/goldeneye.cpp may replace or trace,
 # on top of wiikit/runtime/hooks.txt. One name per line (as in build/names.tsv);
-# `@name` asks for a data symbol; `#` starts a comment.
+# `@name` asks for a data symbol; `at ADDR` gives the instruction there a site
+# (ppc_site: our code runs before it); `#` starts a comment.
 
 _OSReport              # the SDK's report: the game's own log lines
 debugPrint             # the game's debug print (symbols.txt): GE_DEBUGPRINT logs it (port/debug/debug.cpp)
@@ -195,3 +196,19 @@ ge_character_sheet_load # the character sheet filled: the custom characters' row
 ge_character_insert    # a character row in: the custom characters' go in first
 ge_skin_insert         # a skin row in: the custom characters' go in first, once
 ge_lean_angle          # the lean while aiming: the lean keys tilt the Remote with a Classic too (port/input/lean.cpp)
+
+# Mr. White's Estate, a server's live patch: its branches into caves done by our code (port/net/estate.cpp)
+at 8023CF5C            # the Conflict vote's pool: Estate added
+at 8001EDB4            # the spawn check: passed on Estate
+at 80170074            # the floating markers' count: none on Estate, its lighting set
+at 8019F3BC            # the radar's objective loops: none on Estate
+at 8019F534
+at 8000F9A4            # the character set: Classic Conflict's on Estate and with no map config
+at 800C2924            # the loadout's two weapons: melee on Estate
+at 800C2964
+at 800C29F8            # its throwables: none on Estate
+at 8013A13C            # its gadgets: none on Estate
+at 800C29A8            # Oddjob's hats: every player gets one on Estate
+at 800C29C0
+at 804CA810            # the players' ambient colour: the dark one lighter
+at 8000E09C            # the host's map: a Japanese host's Estate is ours
