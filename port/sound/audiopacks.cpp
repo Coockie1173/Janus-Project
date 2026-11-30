@@ -1,7 +1,8 @@
 //audio packs: sound files that take the place of the game's own music, ambience and speech
 //
 //a pack is a folder or a zip in audiopacks/ (next to modpacks/), any number of them on at once
-//(Enhancements > Audio > Audio Mods). a file in it is named for the hash of the sound it replaces,
+//(Enhancements > Audio > Audio Mods). a modpack's audio/ folder is one more, that plays while the
+//modpack is installed and before the others. a file in it is named for the hash of the sound it replaces,
 //anywhere in its name: club_2D409E11.wav, 2D409E11.wav, music/2D409E11 the club.wav. tools/audio.py
 //lists the game's sounds and exports them, to find the one. when two packs that are on have a file
 //for the same sound, the first of them by name has its way
@@ -73,6 +74,7 @@ const char* const kUnzipped = ".unzipped";
 const char* const kCache = ".cache"; //the streams made, by what they were made of
 const auto kCacheKept = std::chrono::hours(24 * 30); //a stream not used for that long is deleted
 const char* const kPackText = "pack.txt";
+const char* const kModpackAudio = "audio"; //a modpack's own audio pack
 //the lists of the sound: the one every language has, then the languages' (only the ones the disc has count)
 const char* const kLists[] = { "File_COM", "File_USA", "File_FRE", "File_SPA", "File_ENG", "File_GER", "File_ITA", "File_DUT" };
 
@@ -186,15 +188,25 @@ void ReadPack(Pack& pack)
 	ReadPackText(pack);
 }
 
+//the modpacks' audio/ folders first, while their pack is installed (they belong with its levels), then
+//audiopacks/ by name: a folder each, and a zip each (unzip.cpp: into .unzipped, which isn't one)
 void FindPacks()
 {
 	std::error_code error;
+	for (int modpack = 0; modpack < modpack_count(); ++modpack)
+	{
+		if (modpack_vanilla(modpack)) continue;
+		const std::filesystem::path audio = std::filesystem::path(modpack_folder(modpack)) / kModpackAudio;
+		if (!std::filesystem::is_directory(audio, error)) continue;
+		Pack pack{ modpack_name(modpack) + " (modpack)", audio.string(), {}, {} };
+		pack.modpack = modpack;
+		g_packs.push_back(pack);
+	}
+	const size_t ofModpacks = g_packs.size();
 	const char* env = std::getenv("GE_AUDIOPACKS");
-	const std::filesystem::path root = env ? std::filesystem::path(env) : std::filesystem::path(GE_ROOT) / "audiopacks";
-	if (!std::filesystem::is_directory(root, error)) return;
-	g_root = root;
+	g_root = env ? std::filesystem::path(env) : std::filesystem::path(GE_ROOT) / "audiopacks"; //the cache's too
 	std::vector<std::filesystem::path> zips;
-	for (const auto& entry : std::filesystem::directory_iterator(root, error))
+	for (const auto& entry : std::filesystem::directory_iterator(g_root, error))
 	{
 		const std::string name = entry.path().filename().string();
 		if (name.empty() || name[0] == '.') continue;
@@ -204,15 +216,15 @@ void FindPacks()
 	for (const auto& zip : zips)
 	{
 		const std::string name = zip.stem().string();
-		if (std::any_of(g_packs.begin(), g_packs.end(), [&](const Pack& p) { return Lower(p.name) == Lower(name); }))
+		if (std::any_of(g_packs.begin() + ofModpacks, g_packs.end(), [&](const Pack& p) { return Lower(p.name) == Lower(name); }))
 		{
 			rt_log("goldeneye: audio packs: there is a folder %s, %s is left out", name.c_str(), zip.filename().string().c_str());
 			continue;
 		}
-		const std::filesystem::path folder = root / kUnzipped / name;
+		const std::filesystem::path folder = g_root / kUnzipped / name;
 		if (unzip_pack(zip.string(), folder.string())) g_packs.push_back({ name, folder.string(), {}, {} });
 	}
-	std::sort(g_packs.begin(), g_packs.end(), [](const Pack& a, const Pack& b) { return Lower(a.name) < Lower(b.name); });
+	std::sort(g_packs.begin() + ofModpacks, g_packs.end(), [](const Pack& a, const Pack& b) { return Lower(a.name) < Lower(b.name); });
 	for (Pack& pack : g_packs) ReadPack(pack);
 	const std::string off = "/" + Lower(saved_setting("GE_AUDIOPACKS_OFF", "LAUNCH_AUDIOPACKSOFF")) + "/";
 	for (Pack& pack : g_packs) pack.on = off.find("/" + Lower(pack.name) + "/") == std::string::npos;
@@ -598,7 +610,7 @@ std::string Lower(std::string text)
 int Wanted(const std::vector<int>& sounds)
 {
 	for (size_t p = 0; p < g_packs.size() && p < sounds.size(); ++p)
-		if (g_packs[p].on && sounds[p] >= 0) return (int)p;
+		if (g_packs[p].on && sounds[p] >= 0 && (g_packs[p].modpack < 0 || g_packs[p].modpack == modpack_active())) return (int)p;
 	return -1;
 }
 
@@ -759,6 +771,7 @@ std::string audio_pack_about(int pack)
 			if (g_packs[other].on && pSlot->sounds[other] >= 0) { ++before; break; }
 	}
 	std::string about = p.about.empty() ? std::string() : p.about + " ";
+	if (p.modpack >= 0) about += "Plays while the modpack " + modpack_name(p.modpack) + " is installed. ";
 	sounds += samples_of(pack);
 	about += "Replaces " + std::to_string(sounds) + " of the game's sounds.";
 	if (before) about += " " + std::to_string(before) + " of them a pack before it by name has too, and plays.";

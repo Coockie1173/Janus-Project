@@ -33,6 +33,7 @@ struct Pack
 	std::string name, folder, about;
 	std::vector<Sound> sounds;
 	bool on{ true };
+	int modpack{ -1 }; //a modpack's audio/: it plays while that modpack is installed
 };
 
 //one of the sound's lists: File_COM.bin and its .000, a language's

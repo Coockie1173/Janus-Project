@@ -973,7 +973,8 @@ the call, the slot's player found by the controller's +0x998 (`PingOfSlot`).
 
 Audio packs: `.wav` (`.ogg`, `.mp3`, `.flac` with `tools/get_audio_codecs.sh`'s decoders) files in
 `audiopacks/PACK/` (or `PACK.zip`) named for the hash of a stream (`2D4xxxxx`) or a soundbank's
-sample (`2DAxxxxx`, the sound effects) they replace. The streams (music, ambience, speech) are files of their own in `File_COM.000` and the
+sample (`2DAxxxxx`, the sound effects) they replace. A modpack's `audio/` folder is one more pack, first,
+wanted only while that modpack is installed (`Pack::modpack`, `Wanted`). The streams (music, ambience, speech) are files of their own in `File_COM.000` and the
 languages' `.000`, MUSX v10 with IMA ADPCM data from `+0x800` (`musx.cpp`'s head has the format). The
 game plays one by a soundbank row (0x24 bytes in every bank's head: hash, samples, loop, rate, data
 end, loop's place), never by its header.

@@ -21,6 +21,7 @@
 //a .txt with a level's name says who the players of a network game are in it (LevelSet)
 //weapons/ has the custom weapons: their .txt files (port/mods/weapons/weapons.cpp) and the guns they are drawn with, mods too
 //characters/ the custom characters: their .txt files (port/mods/characters.cpp) and their bodies, mods too
+//audio/ an audio pack of its own, on while the pack is installed (port/sound/audiopacks.cpp)
 //
 //one more pack is always there, last: "Vanilla", with no folder and no files. installed, the game has
 //the disc's files only, and after Connect to WFC Modded its maps are the game's own: a network game of
@@ -546,7 +547,7 @@ float world_trace(const PPCContext& c, const float start[3], const float way[3])
 }
 
 //in the order of the game's Choose Game Mode. Classic Conflict has Conflict's maps, as in the game
-const char* const kWeaponsFolder = "weapons", * const kCharactersFolder = "characters";
+const char* const kWeaponsFolder = "weapons", * const kCharactersFolder = "characters", * const kAudioFolder = "audio";
 const char* const kModeFolders[kModeCount] = { "conflict", "team_conflict", "golden_gun", "black_box", "goldeneye", "heroes", "license_to_kill", "team_license_to_kill" };
 
 const std::vector<ModLevel>& mod_levels() { return modpack_levels(g_active); }
@@ -741,6 +742,7 @@ void ReadPack(Pack& pack, const std::set<uint32_t>& disc)
 		if (mode != std::end(kModeFolders)) ReadFolder(folder, 1u << (mode - std::begin(kModeFolders)), pack.mods);
 		else if (name == kWeaponsFolder) ReadFolder(folder, 0, pack.mods); //the custom weapons' guns (weapons/weapons.cpp)
 		else if (name == kCharactersFolder) ReadFolder(folder, 0, pack.mods); //the custom characters' bodies (characters.cpp)
+		else if (name == kAudioFolder) continue; //its audio pack (port/sound/audiopacks.cpp)
 		else rt_log("goldeneye: modpack %s: the folder %s isn't a gamemode's, left out", pack.name.c_str(), folder.filename().string().c_str());
 	}
 	std::sort(pack.mods.begin(), pack.mods.end(), [](const Mod& a, const Mod& b) { return a.name != b.name ? a.name < b.name : a.path < b.path; });

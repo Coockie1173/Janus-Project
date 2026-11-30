@@ -98,7 +98,8 @@ Where things are
                     license_to_kill, team_license_to_kill): the levels in one are that
                     mode's maps after Multiplayer > Connect to WFC Modded, where you
                     pick the pack first, and a mode with an empty folder isn't offered
-                    there
+                    there. An audio folder in a pack is its music and sounds (see
+                    audiopacks below), played while the pack is installed
                     It comes with an empty pack "default". The modpacks are downloads
                     of their own next to this one (default.zip, ...): put a pack's zip
                     in modpacks/ as it is, no unzipping, and it is the pack of its name.

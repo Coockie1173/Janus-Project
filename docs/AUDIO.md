@@ -41,6 +41,14 @@ A quick start: export the sounds you want to replace into a new pack's folder (`
 tools/audio.py export "audiopacks/My Pack" 2D409B4C`, see below), then replace each file with yours,
 keeping its name.
 
+### A modpack's own audio
+
+A level modpack can bring its own music and sounds for its maps: an `audio/` folder in it
+(`modpacks/My Maps/audio/`, or in the modpack's zip) is an audio pack like the others, made the same
+way and with a `pack.txt` of its own, that plays while that modpack is installed. It's listed in
+Audio Mods as "My Maps (modpack)" and can be turned off there; it comes before the packs of
+`audiopacks/`. Everyone playing that modpack online hears it too.
+
 ### pack.txt
 
 ```
