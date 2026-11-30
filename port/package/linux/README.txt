@@ -118,7 +118,7 @@ Where things are
                     the game's own would: at its volume, with the level's echo, from
                     where the sound is in the world, as loud as the sound it replaces.
                     F3 lists the streams playing and the sound effects lately played,
-                    by hash
+                    by hash. docs/AUDIO.md in the source has how to make a pack
     run.log         the log of the last run
     crashes/        a folder for each crash or stall, with what the game was doing
     shadercache/    compiled shaders; safe to delete
