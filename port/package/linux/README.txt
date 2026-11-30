@@ -103,8 +103,8 @@ Where things are
                     pick the pack first, and a mode with an empty folder isn't offered
                     there. An audio folder in a pack is its music and sounds (see
                     audiopacks below), played while the pack is installed
-                    It comes with an empty pack "default". The modpacks are downloads
-                    of their own next to this one (default.zip, ...): put a pack's zip
+                    It comes empty. The modpacks are downloads of their own next to
+                    this one (defaultmodpack.zip, ...): put a pack's zip
                     in modpacks/ as it is, no unzipping, and it is the pack of its name.
                     Without any level in those folders Multiplayer is the game's own
                     menu, with Nintendo Wi-Fi Connection alone.
@@ -122,7 +122,9 @@ Where things are
                     F3 lists the streams playing and the sounds and samples lately
                     played, by hash. A pack.txt in a pack with a line "2D409B4C silent" makes
                     that sound silent, no file needed: the club's music, for one.
-                    docs/AUDIO.md in the source has how to make a pack
+                    docs/AUDIO.md in the source has how to make a pack. It comes empty:
+                    the audio packs are downloads of their own next to this one, put a
+                    pack's zip in audiopacks/ as it is, no unzipping
     run.log         the log of the last run
     crashes/        a folder for each crash or stall, with what the game was doing
     shadercache/    compiled shaders; safe to delete

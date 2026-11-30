@@ -39,15 +39,9 @@ cp build/deps/codecs/zstd/LICENSE "$S/licenses/zstd.txt"
 cp build/deps/codecs/bzip2/LICENSE "$S/licenses/bzip2.txt"
 cp build/deps/codecs/lzma/DOC/lzma-sdk.txt "$S/licenses/lzma-sdk.txt"
 cp port/package/licenses/stb_vorbis.txt port/package/licenses/dr_libs.txt "$S/licenses/"
-# the modpacks folder is there with an empty pack "default", with its folder for each online
-# gamemode (README.md, Mods): the packs themselves are a download of their own
-# (tools/package_mods.sh), unzipped into this one
-mkdir -p "$S/modpacks/default"
-for d in conflict team_conflict golden_gun black_box goldeneye heroes license_to_kill team_license_to_kill; do
-    mkdir -p "$S/modpacks/default/$d"
-done
-#the audio packs' folder, empty (README, audiopacks)
-mkdir -p "$S/audiopacks"
+# the modpacks and audio packs folders are there, empty (README.md, Mods): the packs are downloads
+# of their own (tools/package_mods.sh), their zips go in these as they are
+mkdir -p "$S/modpacks" "$S/audiopacks"
 # Windows line ends for what Notepad and cmd read
 sed 's/$/\r/' port/package/win/README.txt > "$S/README.txt"
 printf 'The game goes here: start Janus-Project.exe and pick your GoldenEye 007 (SJBE52) disc image.\r\nWhen it is done this folder holds sys\\main.dol and files\\. See README.txt.\r\n' > "$S/game/PUT YOUR DISC HERE.txt"

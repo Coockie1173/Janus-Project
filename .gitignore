@@ -48,5 +48,7 @@ compile_commands.json
 # loose .edb files that take the place of the disc's or come on top, a folder a modpack (port/mods/mods.cpp)
 /modpacks/
 /mods/
+# audio packs, a folder or zip each (port/sound/audiopacks.cpp)
+/audiopacks/
 
 /tas/

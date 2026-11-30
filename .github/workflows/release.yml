@@ -32,7 +32,7 @@ jobs:
         run: |
           git submodule update --init --checkout TASLib || echo "no access to TASLib: released without it"
 
-      - name: disc and modpacks
+      - name: disc, modpacks and audio packs
         run: |
           test -f "$GE_GAME/sys/main.dol" || { echo "GE_GAME in the runner's .env has to be an extracted disc"; exit 1; }
           ln -sfn "$GE_GAME" game
@@ -41,6 +41,9 @@ jobs:
           rm -rf modpacks mods
           if [ -n "$GE_MODPACKS" ]; then ln -sfn "$GE_MODPACKS" modpacks
           elif [ -n "$GE_MODS" ]; then mkdir modpacks && ln -sfn "$GE_MODS" modpacks/default; fi
+          # GE_AUDIOPACKS: the audio packs folder, each pack in it a zip of its own too
+          rm -rf audiopacks
+          if [ -n "$GE_AUDIOPACKS" ]; then ln -sfn "$GE_AUDIOPACKS" audiopacks; fi
 
       - run: make linux
       - run: make win
@@ -50,4 +53,4 @@ jobs:
       - name: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh tools/publish_release.sh build/Janus-Project-linux64.zip build/Janus-Project-win64.zip build/Janus-Project-win64-old-cpu.zip build/modpacks/*.zip
+        run: sh tools/publish_release.sh build/Janus-Project-linux64.zip build/Janus-Project-win64.zip build/Janus-Project-win64-old-cpu.zip build/modpacks/*.zip build/audiopacks/*.zip
