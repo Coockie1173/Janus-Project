@@ -181,7 +181,14 @@ std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::
 	const uint32_t rate = RowRate(row), room = RowSize(row), count = RowSamples(row);
 	const bool looped = RowLoop(row) != 0xFFFFFFFFu;
 	SoundFile file;
-	if (!sound_file_read(sound.path, file) || original.size() < kSampleHead)
+	if (sound.silent)
+	{
+		file.channels = 1;
+		file.rate = rate;
+		file.frames = count;
+		file.samples.assign(count, 0.0f);
+	}
+	else if (!sound_file_read(sound.path, file) || original.size() < kSampleHead)
 	{
 		rt_log("goldeneye: audio pack %s: %s can't be read, the game's own plays", packName.c_str(), sound.path.c_str());
 		return nullptr;
@@ -255,7 +262,7 @@ std::shared_ptr<Made> Make(const Sample& sample, const Sound& sound, const std::
 	made->rate = useRate;
 	made->loop = looped ? (uint32_t)loop : 0xFFFFFFFFu;
 	rt_log("goldeneye: audio pack %s: sample %08X is %s (%.2f s at %u Hz%s, %zu place(s))", packName.c_str(), sample.hash,
-		std::filesystem::path(sound.path).filename().string().c_str(), (double)frames / useRate, useRate,
+		sound.silent ? "silence" : std::filesystem::path(sound.path).filename().string().c_str(), (double)frames / useRate, useRate,
 		useRate < rate ? ", lower than the game's to fit" : frames * file.rate < (double)inFrames * useRate - 1 ? ", cut to fit" : "", sample.places.size());
 	return made;
 }

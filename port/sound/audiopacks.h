@@ -25,6 +25,7 @@ struct Sound
 	uint32_t hash{};
 	float volume{ 1.0f };
 	bool matchLevel{ true };
+	bool silent{}; //silence as long as the game's sound, no file (pack.txt's HASH silent)
 };
 
 struct Pack

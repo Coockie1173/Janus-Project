@@ -48,12 +48,15 @@ about = Royalty-free music for the club and Dam.
 volume = 0.9
 2D409B4C volume 0.7
 2D401885 loudness off
+2D4021C0 silent
 ```
 
 - `about`: shown in the menu under the pack's name.
 - `volume`: every file of the pack this loud (1 is as made, see Loudness).
 - `HASH volume V`: one file this loud.
 - `HASH loudness off`: one file as loud as it is, not matched to the game's.
+- `HASH silent`: silence in that sound's place, as long as it was; no file needed. A pack of only a
+  `pack.txt` with `2D409B4C silent` is the game without the club's music, for a stream or a video.
 
 ## How a file is made into the game's sound
 

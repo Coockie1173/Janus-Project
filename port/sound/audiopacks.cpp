@@ -31,6 +31,7 @@
 //    volume = 0.8               every file of the pack that loud
 //    2D409E11 volume 0.5        that file half as loud as it is made by default (as loud as the game's)
 //    2D409E11 loudness off      that file as loud as it is, not matched to the game's
+//    2D409B4C silent            silence in its place, as long as the game's sound, no file needed
 //
 //GE_AUDIOPACKS=DIR the packs' folder (audiopacks in the game's folder by default)
 //GE_AUDIOPACKS_OFF=a/b the packs that are off (the menu saves LAUNCH_AUDIOPACKSOFF)
@@ -123,6 +124,7 @@ uint32_t HashIn(const std::string& name)
 void ReadPackText(Pack& pack)
 {
 	std::ifstream in(std::filesystem::path(pack.folder) / kPackText);
+	float packVolume = 1.0f;
 	for (std::string line; std::getline(in, line);)
 	{
 		line = Trimmed(line);
@@ -134,25 +136,33 @@ void ReadPackText(Pack& pack)
 			pack.about = Trimmed(line.substr(eq + 1));
 			continue;
 		}
-		if (setting == "volume") //every file of the pack
+		if (setting == "volume")
 		{
-			const float volume = std::clamp((float)std::atof(line.substr(eq + 1).c_str()), 0.0f, 8.0f);
-			for (Sound& sound : pack.sounds) sound.volume *= volume;
+			packVolume = std::clamp((float)std::atof(line.substr(eq + 1).c_str()), 0.0f, 8.0f);
 			continue;
 		}
 		std::istringstream words(line);
-		std::string hashText, key, value;
+		std::string hashText;
 		words >> hashText;
 		const uint32_t hash = HashIn(hashText);
 		if (!hash) continue;
-		while (words >> key >> value)
-			for (Sound& sound : pack.sounds)
+		auto sound = std::find_if(pack.sounds.begin(), pack.sounds.end(), [&](const Sound& s) { return s.hash == hash; });
+		for (std::string key; words >> key;)
+		{
+			key = Lower(key);
+			if (key == "silent")
 			{
-				if (sound.hash != hash) continue;
-				if (Lower(key) == "volume") sound.volume = std::clamp((float)std::atof(value.c_str()), 0.0f, 8.0f);
-				else if (Lower(key) == "loudness") sound.matchLevel = Lower(value) != "off";
+				if (sound == pack.sounds.end()) { pack.sounds.push_back({ {}, hash }); sound = pack.sounds.end() - 1; }
+				sound->silent = true;
+				continue;
 			}
+			std::string value;
+			if (!(words >> value) || sound == pack.sounds.end()) break;
+			if (key == "volume") sound->volume = std::clamp((float)std::atof(value.c_str()), 0.0f, 8.0f);
+			else if (key == "loudness") sound->matchLevel = Lower(value) != "off";
+		}
 	}
+	for (Sound& sound : pack.sounds) sound.volume *= packVolume;
 }
 
 void ReadPack(Pack& pack)
@@ -242,6 +252,7 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 	const size_t frames = slot.bankRows.empty() || rt_deterministic() ? slot.stream.samples : 0;
 	const std::filesystem::path cached = CachePath(slot, sound, frames);
 	std::error_code error;
+	if (!sound.silent)
 	{
 		std::ifstream in(cached, std::ios::binary);
 		auto out = std::make_shared<std::vector<uint8_t>>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -255,13 +266,20 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 	}
 	const Bytes original = DiscBytes(slot);
 	SoundFile file;
-	if (!original || !sound_file_read(sound.path, file))
+	if (sound.silent)
+	{
+		file.channels = slot.stream.channels;
+		file.rate = slot.stream.rate;
+		file.frames = slot.stream.samples;
+		file.samples.assign(file.frames * file.channels, 0.0f);
+	}
+	else if (!original || !sound_file_read(sound.path, file))
 	{
 		rt_log("goldeneye: audio pack %s: %s can't be read, the game's own plays", packName.c_str(), sound.path.c_str());
 		return nullptr;
 	}
 	double level = 0.0;
-	if (sound.matchLevel)
+	if (sound.matchLevel && !sound.silent)
 	{
 		if (*slot.level < 0.0) *slot.level = musx_level(*original, slot.stream);
 		level = *slot.level;
@@ -272,8 +290,11 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 		rt_log("goldeneye: audio pack %s: %s came out bigger than its room, the game's own plays", packName.c_str(), sound.path.c_str());
 		return nullptr;
 	}
-	std::filesystem::create_directories(cached.parent_path(), error);
-	std::ofstream(cached, std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
+	if (!sound.silent)
+	{
+		std::filesystem::create_directories(cached.parent_path(), error);
+		std::ofstream(cached, std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
+	}
 	if (const char* dump = std::getenv("GE_AUDIOPACKS_DUMP"))
 	{
 		char name[16];
@@ -281,7 +302,7 @@ Bytes Make(const Slot& slot, const Sound& sound, const std::string& packName)
 		std::ofstream((std::filesystem::path(dump) / name).string(), std::ios::binary).write((const char*)out->data(), (std::streamsize)out->size());
 	}
 	rt_log("goldeneye: audio pack %s: %08X is %s (%.1f s, %d channel(s) at %u Hz, made in %.2f s)", packName.c_str(), slot.hash,
-		std::filesystem::path(sound.path).filename().string().c_str(), (double)musx_frames(slot.stream, file) / slot.stream.rate, slot.stream.channels,
+		sound.silent ? "silence" : std::filesystem::path(sound.path).filename().string().c_str(), (double)musx_frames(slot.stream, file) / slot.stream.rate, slot.stream.channels,
 		slot.stream.rate, std::chrono::duration<double>(Clock::now() - start).count());
 	return out;
 }
@@ -490,7 +511,7 @@ void MakeSlots()
 			const Sound& sound = pack.sounds[s];
 			if ((sound.hash & kHashKind) != kStreamHashes) continue; //a bank's sample (samples.cpp)
 			SoundFile head;
-			if (!sound_file_read(sound.path, head, false))
+			if (!sound.silent && !sound_file_read(sound.path, head, false))
 			{
 				rt_log("goldeneye: audio pack %s: %s isn't a sound file that can be read, left out", pack.name.c_str(), sound.path.c_str());
 				continue;
@@ -525,7 +546,7 @@ void MakeSlots()
 				}
 				Slot& slot = *g_slots[known->second];
 				slot.sounds[p] = (int)s;
-				slot.room = std::max<uint64_t>(slot.room, musx_size(slot.stream, head));
+				if (!sound.silent) slot.room = std::max<uint64_t>(slot.room, musx_size(slot.stream, head));
 			}
 			if (!found) rt_log("goldeneye: audio pack %s: the game has no stream %08X, %s is left out", pack.name.c_str(), sound.hash, sound.path.c_str());
 		}
