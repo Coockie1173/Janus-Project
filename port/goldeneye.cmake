@@ -62,6 +62,12 @@ if(WIN32)
   target_sources(wiiboot PRIVATE ${GE_PORT}/package/win/icon.rc)
 endif()
 # the debug overlay and the settings menu: Dear ImGui's sources (tools/get_imgui.sh), compiled in when they are there
+#the audio packs' .ogg, .mp3 and .flac (tools/get_audio_codecs.sh), .wav only without them
+set(GE_AUDIO_CODECS ${GE_ROOT}/build/deps/audio)
+if(EXISTS ${GE_AUDIO_CODECS}/stb_vorbis.c AND EXISTS ${GE_AUDIO_CODECS}/dr_mp3.h AND EXISTS ${GE_AUDIO_CODECS}/dr_flac.h)
+  target_include_directories(wiiboot PRIVATE ${GE_AUDIO_CODECS})
+  target_compile_definitions(wiiboot PRIVATE GE_AUDIO_CODECS=1)
+endif()
 set(GE_IMGUI ${GE_ROOT}/build/deps/imgui)
 if(EXISTS ${GE_IMGUI}/imgui.cpp)
   target_sources(wiiboot PRIVATE

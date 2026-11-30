@@ -48,12 +48,24 @@ struct SoundFile
 bool sound_file_kind(const std::string& path); //a kind of file sound_file_read reads (by its extension)
 bool sound_file_read(const std::string& path, SoundFile& out, bool samples = true); //samples false: only what it is
 
+//codecs.cpp
+bool sound_codec_kind(const std::string& extension); //"ogg", "mp3", "flac", when the build has their decoders
+bool sound_codec_read(const std::string& path, const std::string& extension, SoundFile& out, bool samples);
+
+//dsp.cpp: DSP ADPCM, the soundbanks' samples
+struct DspContext { uint8_t predScale{}; int16_t yn1{}, yn2{}; }; //where a sample starts or loops: the frame's head byte and the history
+void dsp_coefs(const int16_t* pcm, size_t count, int16_t coefs[16]); //the 8 predictor pairs for a sound
+//frames of 8 bytes for every 14 samples (the last filled out with silence), and the context at the start and at loopStart
+std::vector<uint8_t> dsp_encode(const int16_t* pcm, size_t count, const int16_t coefs[16], size_t loopStart, DspContext& start, DspContext& loop);
+void dsp_decode(const uint8_t* frames, size_t count, const int16_t coefs[16], int16_t* out);
+
 //musx.cpp: the game's sound streams
 struct MusxStream { int channels{}; uint32_t rate{}, codec{}, samples{}, dataSize{}, loopStart{}, loopBytes{}; bool looped{}; };
 bool musx_read(const std::vector<uint8_t>& file, MusxStream& out); //a stream's header (its first 0x800 bytes will do)
 size_t musx_frames(const MusxStream& stream, const SoundFile& file); //the frames a file makes in the stream's place
 size_t musx_size(const MusxStream& stream, const SoundFile& file); //and the bytes. both from the file's head only
-double musx_level(const std::vector<uint8_t>& file, const MusxStream& stream); //how loud a whole stream is (gated RMS, 0 to 1)
+double musx_level(const std::vector<uint8_t>& file, const MusxStream& stream); //how loud a stream is heard, its pairs together (gated RMS, 0 to 1)
+std::vector<float> musx_resample(const SoundFile& file, uint32_t rate, size_t frames); //its samples at another rate, frames of them
 //a soundbank's row for a stream (what the game plays it by, not the stream's header): 0x24 bytes from
 //its hash, the stream's length, loop and where its data ends set to the stream's
 const uint32_t kMusxRowSize = 0x24;

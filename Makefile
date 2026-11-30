@@ -92,6 +92,7 @@ deps:
 	@if ! pkg-config --exists sdl3 && [ ! -d $(SDL3_DIR)/lib*/cmake/SDL3 ]; then sh tools/build_sdl3.sh $(BUILD)/deps; fi
 	@[ -d $(BUILD)/deps/imgui ] || sh tools/get_imgui.sh $(BUILD)/deps 2>/dev/null || echo "no Dear ImGui: the debug overlay is left out"
 	@sh tools/get_codecs.sh $(BUILD)/deps > /dev/null
+	@sh tools/get_audio_codecs.sh $(BUILD)/deps > /dev/null || echo "no stb_vorbis, dr_mp3, dr_flac: audio packs read .wav only"
 
 build: wiikit-patch recomp deps
 	cmake -S $(RECOMP) -B $(OUT) -G Ninja -DCMAKE_CXX_COMPILER=$(RECOMP_CXX) \

@@ -109,9 +109,11 @@ Where things are
                     menu, with Nintendo Wi-Fi Connection alone.
     audiopacks/     music and sounds in place of the game's own, a folder or a .zip for
                     each pack. F1 > Enhancements > Audio > Audio Mods turns each pack on
-                    or off, as many on at once as you like. A file in a pack is a .wav
-                    named for the hash of the sound it replaces (2D409E11.wav, or
-                    club_2D409E11.wav: the hash anywhere in the name). It plays the way
+                    or off, as many on at once as you like. A file in a pack is a .wav,
+                    .ogg, .mp3 or .flac named for the hash of the sound it replaces
+                    (2D409E11.ogg, or club_2D409E11.ogg: the hash anywhere in the name).
+                    An .ogg's LOOPSTART/LOOPLENGTH tags (or a .wav's loop) say where
+                    music loops back to, else it loops from the start. It plays the way
                     the game's own would: at its volume, with the level's echo, from
                     where the sound is in the world, as loud as the sound it replaces.
                     F3 lists the streams playing, by hash

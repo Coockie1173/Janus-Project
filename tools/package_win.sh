@@ -38,6 +38,7 @@ cp build/deps/openssl-src/LICENSE.txt "$S/licenses/OpenSSL.txt"
 cp build/deps/codecs/zstd/LICENSE "$S/licenses/zstd.txt"
 cp build/deps/codecs/bzip2/LICENSE "$S/licenses/bzip2.txt"
 cp build/deps/codecs/lzma/DOC/lzma-sdk.txt "$S/licenses/lzma-sdk.txt"
+cp port/package/licenses/stb_vorbis.txt port/package/licenses/dr_libs.txt "$S/licenses/"
 # the modpacks folder is there with an empty pack "default", with its folder for each online
 # gamemode (README.md, Mods): the packs themselves are a download of their own
 # (tools/package_mods.sh), unzipped into this one

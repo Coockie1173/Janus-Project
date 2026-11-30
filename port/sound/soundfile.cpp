@@ -1,12 +1,13 @@
 //sound files of the port's own and the audio packs': read into floats, any channels and rate
 //
 //.wav of PCM 8, 16, 24 or 32 bits or of floats (the extensible header too), with its loop when
-//it has a smpl chunk (what Wavosaur, Awave, Audacity's "loop" labels by a plugin, vgmstream's
-//exports write)
+//it has a smpl chunk (what Wavosaur, Awave and vgmstream's exports write). .ogg, .mp3 and .flac
+//when the build has their decoders (codecs.cpp)
 #include "ge.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 
 namespace ge
@@ -42,7 +43,7 @@ float Sample(const uint8_t* p, int bits, bool isFloat)
 //the chunks of a .wav: its format, where the samples are and the loop. with samples false only the head is read
 bool ReadWav(const std::string& path, SoundFile& out, bool samples)
 {
-	std::ifstream in(path, std::ios::binary);
+	std::ifstream in(std::filesystem::path(path), std::ios::binary);
 	if (!in) return false;
 	uint8_t riff[12];
 	if (!in.read((char*)riff, 12) || std::memcmp(riff, "RIFF", 4) || std::memcmp(riff + 8, "WAVE", 4)) return false;
@@ -110,7 +111,7 @@ std::string Extension(const std::string& path)
 
 bool sound_file_kind(const std::string& path)
 {
-	return Extension(path) == "wav";
+	return Extension(path) == "wav" || sound_codec_kind(Extension(path));
 }
 
 bool sound_file_read(const std::string& path, SoundFile& out, bool samples)
@@ -118,6 +119,7 @@ bool sound_file_read(const std::string& path, SoundFile& out, bool samples)
 	out = SoundFile{};
 	bool ok = false;
 	if (Extension(path) == "wav") ok = ReadWav(path, out, samples);
+	else if (sound_codec_kind(Extension(path))) ok = sound_codec_read(path, Extension(path), out, samples);
 	if (!ok) return false;
 	if (out.loopStart >= (int64_t)out.frames || out.loopEnd <= out.loopStart) out.loopStart = out.loopEnd = -1;
 	if (out.loopEnd > (int64_t)out.frames) out.loopEnd = (int64_t)out.frames;
