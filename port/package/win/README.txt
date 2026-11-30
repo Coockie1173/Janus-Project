@@ -116,8 +116,8 @@ Where things are
                     music loops back to, else it loops from the start. It plays the way
                     the game's own would: at its volume, with the level's echo, from
                     where the sound is in the world, as loud as the sound it replaces.
-                    F3 lists the streams playing and the sound effects lately played,
-                    by hash. A pack.txt in a pack with a line "2D409B4C silent" makes
+                    F3 lists the streams playing and the sounds and samples lately
+                    played, by hash. A pack.txt in a pack with a line "2D409B4C silent" makes
                     that sound silent, no file needed: the club's music, for one.
                     docs/AUDIO.md in the source has how to make a pack
     run.log         the log of the last run

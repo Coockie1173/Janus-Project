@@ -95,8 +95,9 @@ starts, a sample right away (a short hitch while every loaded soundbank is updat
 
 ## Finding a sound's hash
 
-- **F3**, the debug overlay: "streams playing" lists the streams the game is reading, "samples lately"
-  the sound effects that played in the last three seconds. Play to the sound, read the hash.
+- **F3**, the debug overlay: "streams playing" lists the streams the game is reading, "sounds lately"
+  the sounds it asked for in the last three seconds and "samples lately" the samples they played. Play
+  to the sound, read the hash: a sound's covers all of its variations.
 - **The log**: start the game with `GE_TRACESOUND=1` and every stream and sample is logged as it
   starts (`sound: stream 2D409B4C starts ...`, `sound: sample 2DA003E9 starts ...`), with the frame,
   and every sound the game asks for (`sound: 2D70044D frame ...`).

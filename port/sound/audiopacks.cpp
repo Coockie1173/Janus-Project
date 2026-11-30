@@ -808,6 +808,31 @@ void audio_packs_read(uint32_t request)
 
 std::vector<uint32_t> audio_samples_playing() { return samples_playing(); }
 
+namespace
+{
+std::mutex g_askedLock;
+std::vector<std::pair<uint32_t, Clock::time_point>> g_asked;
+}
+
+void audio_sound_asked(uint32_t hash)
+{
+	if ((hash & kHashKind) != kSoundHashes) return;
+	const auto now = Clock::now();
+	std::lock_guard<std::mutex> lock(g_askedLock);
+	g_asked.erase(std::remove_if(g_asked.begin(), g_asked.end(), [&](const auto& p) { return p.first == hash || now - p.second > std::chrono::seconds(5); }), g_asked.end());
+	g_asked.push_back({ hash, now });
+}
+
+std::vector<uint32_t> audio_sounds_asked()
+{
+	std::vector<uint32_t> out;
+	const auto now = Clock::now();
+	std::lock_guard<std::mutex> lock(g_askedLock);
+	for (const auto& [hash, when] : g_asked)
+		if (now - when < std::chrono::seconds(3)) out.push_back(hash);
+	return out;
+}
+
 std::vector<uint32_t> audio_streams_playing()
 {
 	std::vector<uint32_t> out;

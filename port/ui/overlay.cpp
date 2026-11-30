@@ -304,14 +304,20 @@ void watches() {
             std::snprintf(text, sizeof text, "%s%08X", streams.empty() ? "" : " ", hash);
             streams += text;
         }
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("streams playing: %s", streams.empty() ? "none" : streams.c_str());
-        std::string samples;
-        for (uint32_t hash : audio_samples_playing()) {
-            char text[12];
-            std::snprintf(text, sizeof text, "%s%08X", samples.empty() ? "" : " ", hash);
-            samples += text;
-        }
-        ImGui::TextDisabled("samples lately: %s", samples.empty() ? "none" : samples.c_str());
+        auto hashes = [](const std::vector<uint32_t>& list) {
+            std::string out;
+            for (uint32_t hash : list) {
+                char text[12];
+                std::snprintf(text, sizeof text, "%s%08X", out.empty() ? "" : " ", hash);
+                out += text;
+            }
+            return out.empty() ? std::string("none") : out;
+        };
+        ImGui::TextDisabled("sounds lately: %s", hashes(audio_sounds_asked()).c_str());
+        ImGui::TextDisabled("samples lately: %s", hashes(audio_samples_playing()).c_str());
+        ImGui::PopTextWrapPos();
         if (!g_error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", g_error.c_str());
         ImGui::SetNextItemWidth(260);
         ImGui::InputTextWithHint("##filter", "filter (name or group)", g_filter, sizeof g_filter);

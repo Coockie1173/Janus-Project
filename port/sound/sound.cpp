@@ -49,6 +49,7 @@ const uint32_t kSoundbanks = 0x806474BC, kFindInBanks = 0x803A0260; //(soundbank
 const uint32_t kEventGap = 2; //frames apart that are still the same run: one in a run was seen left out
 struct EventSound { uint32_t first, last; }; //the frames it played on and was last asked for
 std::unordered_map<uint64_t, EventSound> g_event_sounds; //the player's sounds and the event -> its last run
+const bool g_traceSound = std::getenv("GE_TRACESOUND") != nullptr;
 
 //MIXInitChannel(voice, mode, input, aux A, aux B, aux C, pan, surround pan, fader)
 void InitChannel(PPCContext& c)
@@ -76,10 +77,16 @@ void PlayerEventSound(PPCContext& c)
 	g_event_sounds[key] = EventSound{frame, frame};
 }
 
-//(sound manager, a sound's hash) -> its details
+//(sound manager, a sound's hash) -> its details. F3 lists the sounds asked for lately (audiopacks.cpp)
 void SoundDetails(PPCContext& c)
 {
 	const uint32_t manager{ c.r[3] }, hash{ c.r[4] };
+	audio_sound_asked(hash);
+	if (!g_traceSound)
+	{
+		orig_sound_details(c);
+		return;
+	}
 	const std::string chain{ call_chain(c) };
 	const uint32_t stack{ c.r[1] }, frame{ stack - 0x60 }, out{ frame + 0x20 };
 	PPCContext call = c;
@@ -106,9 +113,9 @@ void LoadSoundbank(PPCContext& c)
 
 void install_sound()
 {
-	if (std::getenv("GE_TRACESOUND"))
+	orig_sound_details = ppc_hook("ge_sound_details", SoundDetails);
+	if (g_traceSound)
 	{
-		orig_sound_details = ppc_hook("ge_sound_details", SoundDetails);
 		orig_load_soundbank = ppc_hook("ge_load_soundbank", LoadSoundbank);
 		find_in_banks = ppc_lookup(kFindInBanks);
 	}
