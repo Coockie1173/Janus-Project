@@ -63,6 +63,9 @@ const uint32_t kWelcomeCaveWords[]{ 0x7D6802A6, 0x2C040000, 0x41820040, 0x3C0043
 const uint32_t kWelcomeCaveEnd = kWelcomeCave + sizeof kWelcomeCaveWords;
 std::atomic<bool> g_welcome{ false };
 const Range kEstateCaves{ 0x80004000, 0x80006000 }; //its caves, in the .init's zeros
+//the lobby's map names, made once from the gamemode pages' rows (mods/modmenu.cpp): a patch's
+//rows (Estate's) are in it only when it is made again
+const uint32_t kMapNames = 0x805D9628, kMapNamesBuilt = 0x1C;
 
 bool In(uint32_t at, const Range& r) { return at >= r.from && at < r.to; }
 
@@ -167,6 +170,7 @@ void ApplyPatch(PPCContext& c)
 			if (what[0] == 'l') ++logged;
 		}
 	}
+	if (made) st8(kMapNames + kMapNamesBuilt, 0);
 	owned_from_patch(owned);
 	if (welcome != g_welcome) rt_log("goldeneye: the server's welcome message %s (the live patch)", welcome ? "on" : "off");
 	g_welcome = welcome;

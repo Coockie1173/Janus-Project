@@ -26,6 +26,7 @@ uint32_t net_read_number(PPCContext& c, uint32_t stream, uint32_t most, uint32_t
 void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes); //the server's live patch's (address, word) pokes: Mr. White's Estate's parts we know get their sites
 bool estate_poke(uint32_t at); //a poke into code done by estate.cpp
 uint32_t estate_text(uint32_t hash); //its name's text, 0 for another hash
+uint32_t estate_conflict_row(uint32_t& text); //Estate's level and its name's hash when the patch adds it to Conflict, 0 otherwise
 
 //owned.cpp
 void install_owned(); //client-owned players online

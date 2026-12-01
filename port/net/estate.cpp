@@ -154,7 +154,7 @@ const Part kParts[]{
 	{ "ambient", 0x804CA80C, 0x4BB3B5F4, { { 0x80005E00, 0x80005E24 } }, 0x7C885AEB, { { 0x804CA810, Ambient } } },
 	{ "Japanese host", 0x8000E09C, 0x4BFF73C4, { { 0x80005460, 0x80005480 } }, 0x56B302E7, { { 0x8000E09C, JapaneseHost } } },
 };
-const size_t kNameIndex = 1, kWorldMarkersIndex = 3, kLightingIndex = 7;
+const size_t kRosterIndex = 0, kNameIndex = 1, kWorldMarkersIndex = 3, kLightingIndex = 7;
 
 bool g_on[std::size(kParts)];
 
@@ -215,6 +215,13 @@ bool estate_poke(uint32_t at)
 	for (size_t i = 0; i < std::size(kParts); ++i)
 		if (g_on[i] && (at == kParts[i].hook || InCaves(kParts[i], at))) return true;
 	return false;
+}
+
+uint32_t estate_conflict_row(uint32_t& text)
+{
+	if (!g_on[kRosterIndex]) return 0;
+	text = kNameHash;
+	return kEstate;
 }
 
 uint32_t estate_text(uint32_t hash)

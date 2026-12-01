@@ -200,6 +200,7 @@ struct PackMenu
 	uint32_t version = 0; //a network game's version with its maps, 0 until it is installed
 	uint32_t rows = 0, rowCount = 0; //its page of levels
 	uint32_t poolRows[kModeCount] = {}, poolRowCount[kModeCount] = {};
+	uint32_t poolEstate[kModeCount] = {}; //Mr. White's Estate's level in those rows (the server's live patch, net/estate.cpp), 0 for none
 	uint32_t chooseRows[2] = {}, chooseRowCount[2] = {}; //Choose Game Mode without the gamemodes that have no maps
 };
 std::vector<PackMenu> g_menus;
@@ -829,12 +830,19 @@ void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
 	const uint32_t game = g_game_rows[mode];
 	PackMenu* menu = Installed();
 	const bool on = Modded() && !menu->pool[mode].empty() && game_alloc;
+	//the live patch's Estate: its name is a row of a game page (Tree King's), not the pack's, so the pack's
+	//Conflict page gets a row for it, or the vote has it (its roster site) with no name (UNKNOWN MAP)
+	uint32_t estateText = 0;
+	const uint32_t estate = mode == 0 ? estate_conflict_row(estateText) : 0;
+	uint32_t replaced = 0; //the rows made before the patch changed, still in the page
+	if (on && menu->poolRows[mode] && menu->poolEstate[mode] != estate) { replaced = menu->poolRows[mode]; menu->poolRows[mode] = 0; }
 	if (on && !menu->poolRows[mode])
 	{
 		const auto& pool = menu->pool[mode];
 		const int pack = modpack_active();
 		const uint32_t texts = kTextPackMaps + (uint32_t)pack * kPackTexts;
-		menu->poolRowCount[mode] = kConflictHead + (uint32_t)pool.size();
+		const bool withEstate = estate && std::none_of(pool.begin(), pool.end(), [&](const ModLevel* l) { return l->hash == estate; });
+		menu->poolRowCount[mode] = kConflictHead + (uint32_t)pool.size() + (withEstate ? 1 : 0);
 		const uint32_t rows = Alloc(c, menu->poolRowCount[mode] * kRowSize);
 		if (!rows) { g_pool_failed = true; return; }
 		CopyRows(rows, game, kConflictHead);
@@ -845,11 +853,13 @@ void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
 			if (!g_texts[text]) { g_pool_failed = true; return; }
 			Row(rows + (kConflictHead + (uint32_t)i) * kRowSize, text, pool[i]->hash, kMissionStart, kKindLevel);
 		}
+		if (withEstate) Row(rows + (kConflictHead + (uint32_t)pool.size()) * kRowSize, estateText, estate, kMissionStart, kKindLevel);
 		menu->poolRows[mode] = rows;
+		menu->poolEstate[mode] = estate;
 		rt_log("goldeneye: the maps of %s are the %zu of modpack %s", kModeFolders[mode], pool.size(), modpack_name(pack).c_str());
 	}
 	const uint32_t rows = on ? menu->poolRows[mode] : game, have = ld32(page + kPageRows);
-	const bool ours = have == game || std::any_of(g_menus.begin(), g_menus.end(), [&](const PackMenu& m) { return m.poolRows[mode] == have; });
+	const bool ours = have == game || have == replaced || std::any_of(g_menus.begin(), g_menus.end(), [&](const PackMenu& m) { return m.poolRows[mode] == have; });
 	if (have == rows || !ours) return;
 	st32(page + kPageRows, rows);
 	st32(page + kPageRowCount, on ? menu->poolRowCount[mode] : kMapRowCount);
