@@ -1,5 +1,5 @@
 //online: the hosts file for the game's servers, the server's live patch, how far
-//up and down a player's pitch goes to the others, the time a player's step is sent with
+//up and down a player's pitch goes to the others, the time a player's step is sent with, the tick
 #include "ge.h"
 #include <algorithm>
 #include <atomic>
@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <string>
 
@@ -62,6 +63,9 @@ const uint32_t kWelcomeCaveWords[]{ 0x7D6802A6, 0x2C040000, 0x41820040, 0x3C0043
 	0x9421FFF0, 0x480D7F78 };
 const uint32_t kWelcomeCaveEnd = kWelcomeCave + sizeof kWelcomeCaveWords;
 std::atomic<bool> g_welcome{ false };
+//the tick (see below): a server's live patch can set it, 0 when it doesn't
+const uint32_t kNetTick = 0x806EFE0C;
+std::atomic<float> g_patch_tick{ 0 };
 const Range kEstateCaves{ 0x80004000, 0x80006000 }; //its caves, in the .init's zeros
 //the lobby's map names, made once from the gamemode pages' rows (mods/modmenu.cpp): a patch's
 //rows (Estate's) are in it only when it is made again
@@ -120,6 +124,7 @@ void ApplyPatch(PPCContext& c)
 		owned_from_patch(0);
 		estate_from_patch({});
 		g_welcome = false;
+		g_patch_tick = 0;
 		return;
 	}
 	const uint32_t pokes = std::min(ld32(kPatchCopy + kPatchPokes), (kPatchSize - kPatchPokeData) / 8);
@@ -144,6 +149,11 @@ void ApplyPatch(PPCContext& c)
 	std::vector<std::pair<uint32_t, uint32_t>> all;
 	for (uint32_t i = 0; i < pokes; ++i) all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
 	estate_from_patch(all);
+	float tick = 0;
+	for (const auto& [at, word] : all)
+		if (at == kNetTick) std::memcpy(&tick, &word, 4);
+	g_patch_tick = tick > 0.001f && tick <= 1.0f ? tick : 0.0f;
+	if (g_patch_tick > 0) rt_log("goldeneye: the server's live patch sets the tick to %.1f a second", 1.0f / g_patch_tick);
 	static const bool log = std::getenv("GE_NETLOG") != nullptr;
 	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
@@ -185,6 +195,65 @@ uint32_t net_text(uint32_t hash)
 	if (g_welcome && hash == kWelcomeHash) return kWelcomeTemplate;
 	return estate_text(hash);
 }
+
+//the tick: the host sends the players' state every 806EFE0C seconds (bdServer's period, set from
+//it by fn_801B2FE0 at 801B30A4; its timer 803E37F4 adds the frame's time and sends once it's past,
+//at most once a frame), and a joined console blends the others to each update over the same
+//word (bd_interp_set_time's two calls in fn_801B8B10, a network player is made). the game's 0.1,
+//ten a second
+//- in a modded game every console is the port: 120 a second
+//- over Nintendo WFC the server's live patch's, when it sets one, else the same 120
+//the host can't send more often than it draws, so it's the most frames a second this console
+//runs at, when that's less (else its timer falls behind and sends every frame anyway)
+//a joined console doesn't go by its own word: it blends over how far apart the host's updates
+//really come (measured in ge_player_read), whatever the host's tick is (a Wii's is 0.1)
+//GE_NET_TICK=a second sets it (10 the game's)
+namespace
+{
+
+const float kGameTick = 0.1f, kPortTickRate = 120.0f;
+const float kUpdateEase = 0.1f, kUpdateLongest = 0.5f; //how much of a gap goes into the measured one, gaps over this are a pause
+float g_update_gap = 0; //seconds between the host's updates as measured, 0 before any (the game's thread only)
+
+float NetTick()
+{
+	static const float asked = [] { const char* e = std::getenv("GE_NET_TICK"); return e ? (float)std::atof(e) : 0.0f; }();
+	float rate = asked > 0 ? asked : kPortTickRate;
+	if (asked <= 0 && !modded_lobby() && g_patch_tick > 0) rate = 1.0f / g_patch_tick;
+	float most = (float)fps_limit();
+	if (vsync())
+	{
+		const float screen = video_refresh_rate();
+		if (screen >= kGameFps && screen < most) most = screen;
+	}
+	return 1.0f / std::clamp(std::min(rate, most), 1.0f, 1000.0f);
+}
+
+void UpdateTick()
+{
+	const float tick = network_game() ? NetTick() : kGameTick;
+	static float said = 0;
+	if (ldf(kNetTick) != tick) stf(kNetTick, tick);
+	if (tick != said && std::getenv("GE_TRACE")) rt_log("goldeneye: online: the tick is %.1f a second", 1.0f / tick);
+	said = tick;
+	if (!network_game()) g_update_gap = 0;
+}
+
+//a player's state came from the host: the gap since the last frame one did
+void NoteUpdate()
+{
+	static uint32_t frame = ~0u;
+	static std::chrono::steady_clock::time_point last;
+	const uint32_t now = ld32(kFrameCount);
+	if (now == frame) return;
+	const auto t = std::chrono::steady_clock::now();
+	const float gap = std::chrono::duration<float>(t - last).count();
+	if (frame != ~0u && gap > 0 && gap < kUpdateLongest) g_update_gap = g_update_gap > 0 ? g_update_gap + (gap - g_update_gap) * kUpdateEase : gap;
+	frame = now;
+	last = t;
+}
+
+} //namespace
 
 //a player's state goes out in parts (fn_801266A0 gathers them, fn_80126FC0 writes, fn_80128300
 //reads, fn_80127A20 puts them into the controller). the pitch is one: bdBitBuffer's ranged
@@ -419,6 +488,7 @@ void PlayerRead(PPCContext& c)
 {
 	const uint32_t ctrl = c.r[3], stream = c.r[4];
 	orig_player_read(c);
+	if (c.r[3] && ld32(kNetHost) == 0) NoteUpdate();
 	if (!modded_lobby()) return;
 	const uint32_t ms = net_read_number(c, stream, kPingNone, kPingNone);
 	bunnyhop_read(c, stream);
@@ -535,6 +605,7 @@ void install_ping()
 void net_frame()
 {
 	UpdatePing();
+	UpdateTick();
 	character_frame();
 	static const bool trace = std::getenv("GE_NETTRACE") != nullptr;
 	if (trace && in_play()) TraceThrown();
@@ -638,8 +709,11 @@ void install_command_time()
 namespace
 {
 
+const uint32_t kBlendTime = 0x10; //a bdInterpolationData's, a float
 float g_blend_more = 0.025f;
-PPCFunc orig_blend_time = nullptr;
+PPCFunc orig_blend_time = nullptr, orig_blend_share = nullptr;
+uint32_t g_blends[64]{}; //the network players' bdInterpolationData, the only ones the blend time is ours in
+uint32_t g_blend_next = 0;
 
 //(f1 seconds, the bdInterpolationData)
 void SetBlendTime(PPCContext& c)
@@ -651,6 +725,27 @@ void SetBlendTime(PPCContext& c)
 		rt_log("goldeneye: online: the others are drawn to each update over %.3f s (the game's %.3f)", c.f[1], asked);
 	said = true;
 	orig_blend_time(c);
+	if (std::find(std::begin(g_blends), std::end(g_blends), c.r[3]) == std::end(g_blends)) g_blends[g_blend_next++ % std::size(g_blends)] = c.r[3];
+}
+
+//(f1 the frame's time, the bdInterpolationData) -> f1 the share. on a joined console the blend
+//time is how far apart the host's updates come, and the bit more
+void BlendShare(PPCContext& c)
+{
+	const uint32_t data = c.r[3];
+	if (g_update_gap > 0 && network_game() && ld32(kNetHost) == 0 && std::find(std::begin(g_blends), std::end(g_blends), data) != std::end(g_blends))
+	{
+		const float blend = g_update_gap + g_blend_more;
+		if (ldf(data + kBlendTime) != blend) stf(data + kBlendTime, blend);
+		static const bool trace = std::getenv("GE_TRACE") != nullptr;
+		static uint32_t said = 0;
+		if (trace && ld32(kFrameCount) - said >= 600)
+		{
+			rt_log("goldeneye: online: the host's updates come %.1f a second, the others are drawn to each over %.3f s", 1.0f / g_update_gap, blend);
+			said = ld32(kFrameCount);
+		}
+	}
+	orig_blend_share(c);
 }
 
 } //namespace
@@ -661,6 +756,9 @@ void install_blend_time()
 	orig_blend_time = ppc_hook("bd_interp_set_time", SetBlendTime);
 	if (!orig_blend_time)
 		rt_log("goldeneye: bd_interp_set_time is not hooked in this build, online the others stop for a frame between the host's updates");
+	orig_blend_share = ppc_hook("bd_interp_share", BlendShare);
+	if (!orig_blend_share)
+		rt_log("goldeneye: bd_interp_share is not hooked in this build, online the others are blended over the tick, not the host's");
 }
 
 void install_live_patch()

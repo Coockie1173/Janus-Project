@@ -115,6 +115,7 @@ DemonWareAuthenticate_LobbyConnect  # going online starts: every cheat is switch
 startDemonwareAuthenticate          # the same, the other way it starts (port/cheats/online.cpp)
 bd_command_set_time    # a player's command gets the frame's time in whole milliseconds: what's cut off goes into the next (port/net/net.cpp)
 bd_interp_set_time     # a replica's blend time is set: a little more than the host's updates are apart (port/net/net.cpp)
+bd_interp_share        # a frame's share of a replica's blend: the blend time follows how often the host's updates come (port/net/net.cpp)
 ge_input_copy          # a command is copied into its controller: in a modded network game two of its floats are the mouse's turn (port/input/look.cpp)
 ge_command_fill        # a frame's command is filled from the pad: in a modded network game the mouse's turn goes in (port/input/look.cpp)
 ge_scoreboard_draw     # the scoreboard is drawn: the ping after this console's player's name in a modded network game (port/net/net.cpp)
