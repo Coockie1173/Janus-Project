@@ -35,7 +35,8 @@
 //    2D409B4C silent            silence in its place, as long as the game's sound, no file needed
 //
 //GE_AUDIOPACKS=DIR the packs' folder (audiopacks in the game's folder by default)
-//GE_AUDIOPACKS_OFF=a/b the packs that are off (the menu saves LAUNCH_AUDIOPACKSOFF)
+//GE_AUDIOPACKS_ON=a/b the packs that are on (the menu saves LAUNCH_AUDIOPACKSON). a pack is off until turned on,
+//a modpack's own is on until turned off
 //GE_TRACESOUND=1 logs every stream that starts, with its hash
 //GE_AUDIOPACKS_DUMP=DIR writes every stream made to DIR/HASH.sfx (tools/audio.py decode reads one), every sample to DIR/HASH.dsp
 #include "sound/audiopacks.h"
@@ -228,8 +229,10 @@ void FindPacks()
 	}
 	std::sort(g_packs.begin() + ofModpacks, g_packs.end(), [](const Pack& a, const Pack& b) { return Lower(a.name) < Lower(b.name); });
 	for (Pack& pack : g_packs) ReadPack(pack);
+	const std::string on = "/" + Lower(saved_setting("GE_AUDIOPACKS_ON", "LAUNCH_AUDIOPACKSON")) + "/";
 	const std::string off = "/" + Lower(saved_setting("GE_AUDIOPACKS_OFF", "LAUNCH_AUDIOPACKSOFF")) + "/";
-	for (Pack& pack : g_packs) pack.on = off.find("/" + Lower(pack.name) + "/") == std::string::npos;
+	for (Pack& pack : g_packs)
+		pack.on = pack.modpack >= 0 ? off.find("/" + Lower(pack.name) + "/") == std::string::npos : on.find("/" + Lower(pack.name) + "/") != std::string::npos;
 }
 
 
@@ -875,12 +878,12 @@ std::string audio_pack_about(int pack)
 	return about;
 }
 
-std::string audio_packs_off()
+std::string audio_packs_saved(bool on)
 {
-	std::string off;
+	std::string list;
 	for (const Pack& pack : g_packs)
-		if (!pack.on) off += (off.empty() ? "" : "/") + pack.name;
-	return off;
+		if ((pack.modpack < 0) == on && pack.on == on) list += (list.empty() ? "" : "/") + pack.name;
+	return list;
 }
 
 } //namespace ge

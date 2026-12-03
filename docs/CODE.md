@@ -1178,7 +1178,7 @@ Scripted input and memory tools (`debug.cpp`):
 | `GE_WATCH` | `"64:807807AC"` or `"64:*806EB698+FC"` who writes that word |
 | `GE_TRACEW`, `GE_PEEK` | addresses to log on change, or every half second |
 | `GE_RECORD=F`, `GE_REPLAY=F`, `GE_REPLAY_FPS=N`, `GE_REPLAY_FROM=N` | recorded input |
-| `GE_AUDIOPACKS=DIR`, `GE_AUDIOPACKS_OFF=a/b` | the audio packs' folder (`audiopacks/` by default), the packs that are off (the menu saves `LAUNCH_AUDIOPACKSOFF`) |
+| `GE_AUDIOPACKS=DIR`, `GE_AUDIOPACKS_ON=a/b`, `GE_AUDIOPACKS_OFF=a/b` | the audio packs' folder (`audiopacks/` by default), the packs that are on (off by default, the menu saves `LAUNCH_AUDIOPACKSON`), the modpacks' own that are off (on by default, `LAUNCH_AUDIOPACKSOFF`) |
 | `GE_AUDIOPACKS_DUMP=DIR` | every stream an audio pack makes, as `DIR/HASH.sfx` (`tools/audio.py decode` reads one) |
 
 ## 6. Files read and written

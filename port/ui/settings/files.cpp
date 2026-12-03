@@ -126,7 +126,8 @@ void save_launch_settings() {
     std::snprintf(forced_text, sizeof forced_text, "%08X", forced_weapon_id());
     values.push_back({"LAUNCH_FORCEDWEAPON", forced_text});
     values.push_back({"LAUNCH_RANDOMIZERPACKSOFF", randomizer_packs_off()});
-    values.push_back({"LAUNCH_AUDIOPACKSOFF", audio_packs_off()});
+    values.push_back({"LAUNCH_AUDIOPACKSON", audio_packs_saved(true)});
+    values.push_back({"LAUNCH_AUDIOPACKSOFF", audio_packs_saved(false)});
     char character_text[16];
     std::snprintf(character_text, sizeof character_text, "%08X", online_character());
     values.push_back({"LAUNCH_ONLINECHARACTER", character_text});

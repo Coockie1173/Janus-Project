@@ -37,7 +37,7 @@ const std::string& audio_pack_name(int pack);
 std::string audio_pack_about(int pack); //what it has, for the menu
 bool audio_pack_on(int pack);
 void set_audio_pack_on(int pack, bool on); //its files go in once the streams they replace aren't playing
-std::string audio_packs_off(); //the packs that are off, for the settings file
+std::string audio_packs_saved(bool on); //for the settings file: the packs turned on (true), the modpacks' turned off (false)
 
 //soundfile.cpp
 struct SoundFile
