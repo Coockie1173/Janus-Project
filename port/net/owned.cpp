@@ -1,6 +1,6 @@
 //client-owned players: online, every console owns where its own player is and how it looks. on
 //when the server's live patch has it (net.cpp), which does the same on a console, with the same
-//bits on the wire
+//bits on the wire, and always in a modded game (every console there is the port)
 //
 //the net code is demonware's bdClientServer, a star: a joined console only talks to the host. so a
 //console sends its place with every command, the host puts the player there and its usual state
@@ -114,8 +114,10 @@ uint32_t g_ownBlend{ 0 }; //the drawn controller while its blend keeps our own
 bool g_stateAsked{ false }, g_ownKit{ false }; //g_ownKit: our inventory is the host copy's, this blend
 uint32_t g_apartFrames{ 0 }, g_askedFrames{ 0 }, g_blends{ 0 }; //GE_TRACEOWNED's tally
 
-bool On() { return g_version > 0 && network_game(); }
-bool Two() { return g_version >= 2 && network_game(); }
+//a modded game is the port's alone: every console owns its player there, patch or not (kPortProtocol 8)
+int Version() { return modded_lobby() ? 2 : g_version.load(); }
+bool On() { return Version() > 0 && network_game(); }
+bool Two() { return Version() >= 2 && network_game(); }
 bool Hosting() { return ld32(kNetServer) != 0; }
 
 float Apart(uint32_t a, const float b[3])
@@ -551,7 +553,7 @@ void owned_command_write(PPCContext& c, uint32_t cmd, uint32_t stream)
 	for (float v : p.place) WriteFloat(c, stream, v, -kPlaceMost, kPlaceMost, kPlaceStep);
 	WriteFloat(c, stream, p.yaw, ldf(kCmdYawMin), ldf(kCmdYawMax), ldf(kCmdStep));
 	WriteFloat(c, stream, p.pitch, -kPitchMost, kPitchMost, ldf(kCmdStep));
-	if (g_version < 2) return;
+	if (Version() < 2) return;
 	WriteFloat(c, stream, p.sprint, 0, kSprintMost, kSprintStep);
 	WriteBit(c, stream, p.landed);
 	if (!p.landed) return;
@@ -568,7 +570,7 @@ void owned_command_read(PPCContext& c, uint32_t cmd, uint32_t stream)
 	for (float& v : p.place) v = ReadFloat(c, stream, -kPlaceMost, kPlaceMost, kPlaceStep);
 	p.yaw = ReadFloat(c, stream, ldf(kCmdYawMin), ldf(kCmdYawMax), ldf(kCmdStep));
 	p.pitch = ReadFloat(c, stream, -kPitchMost, kPitchMost, ldf(kCmdStep));
-	if (g_version >= 2)
+	if (Version() >= 2)
 	{
 		p.sprint = ReadFloat(c, stream, 0, kSprintMost, kSprintStep);
 		p.landed = ReadBit(c, stream);
@@ -593,7 +595,7 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 	g_poses.erase(it);
 	const uint32_t entity{ ld32(ctrl + kCtrlEntity) };
 	if (!guest_ptr(entity) || ld32(ctrl + kCtrlState) == kStateDead) return;
-	if (g_version >= 2 && p.landed)
+	if (Version() >= 2 && p.landed)
 	{
 		const auto heard{ g_heard.find(ctrl) };
 		if (heard == g_heard.end() || heard->second != p.landings)
@@ -621,7 +623,7 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 	stf(entity + kEntityYaw, p.yaw);
 	st8(entity + kEntityMatrixOk, 0);
 	stf(ctrl + kCtrlPitch, p.pitch);
-	if (g_version >= 2) stf(ctrl + kCtrlSprintLeft, p.sprint);
+	if (Version() >= 2) stf(ctrl + kCtrlSprintLeft, p.sprint);
 	const uint32_t view{ ld32(entity + kEntityView) };
 	if (guest_ptr(view)) stf(view + kViewPitch, p.pitch);
 }
