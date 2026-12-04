@@ -171,6 +171,7 @@ void ApplyPatch(PPCContext& c)
 			++ours;
 			what = "Mr. White's Estate, done here";
 		}
+		else if (hits_poke(at)) { ++ours; what = "a dead attacker's hits refused, done here (always)"; }
 		else if (InAny(at, kDolCode) && ld32(at) == word) { ++ours; what = "the code's own word, nothing to do"; }
 		else if (InAny(at, kDolCode)) { ++code; what = "left out (code)"; }
 		else { ++elsewhere; what = "left out (not the dol's)"; }
@@ -473,6 +474,27 @@ uint32_t HostPingOf(uint32_t ctrl)
 //(r3 the controller, r4 the stream, r5 the state). bunnyhopping's after the ping (bunnyhop.cpp), then the skin (character.cpp)
 void PlayerWrite(PPCContext& c)
 {
+	//GE_DEV_GATHER=from-to (frames): while hosting, every other player is put 3 m in front of ours. dev builds
+	//only, it would be a cheat in one for others
+#ifdef GE_DEV
+	static const char* gather{ std::getenv("GE_DEV_GATHER") };
+#else
+	static const char* const gather{ nullptr };
+#endif
+	if (gather && ld32(kNetHost) && guest_ptr(c.r[3]) && c.r[3] != local_controller() && guest_ptr(local_controller()))
+	{
+		uint32_t from{ 0 }, to{ 0 };
+		std::sscanf(gather, "%u-%u", &from, &to);
+		const uint32_t now{ ld32(kFrameCount) }, me{ ld32(local_controller() + 4) }, it{ ld32(c.r[3] + 4) };
+		if (now >= from && now < to && guest_ptr(me) && guest_ptr(it))
+		{
+			const float yaw{ ldf(me + 0xDC) };
+			stf(it + 0xF8, ldf(me + 0xF8) + 3.0f * std::sin(yaw));
+			stf(it + 0xFC, ldf(me + 0xFC));
+			stf(it + 0x100, ldf(me + 0x100) + 3.0f * std::cos(yaw));
+			st8(it + 0x8E, 0);
+		}
+	}
 	const uint32_t ctrl = c.r[3], stream = c.r[4];
 	orig_player_write(c);
 	if (!modded_lobby()) return;

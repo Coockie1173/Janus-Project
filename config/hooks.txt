@@ -145,6 +145,8 @@ ge_choice_text         # the menu asks for the text of a setting's value: 007 Cu
 ge_choice_step         # the menu changes a setting with values to pick from: 007 Custom's switch for the headshots (port/gameplay/custom.cpp)
 ge_menu_pointer_update # the menus' pointer takes the pad's input: the mouse's cursor is its place, so every menu's items are picked with the cursor (port/input/pointer.cpp)
 ge_player_damage       # the player is hurt: armour, health, the reaction, the death. God Mode leaves it out for the local player (port/cheats/cheats.cpp)
+ge_damage_message      # the host takes a damage message: a dead attacker's shot or melee is refused as its melee was (port/net/hits.cpp)
+ge_player_hit          # a bullet or a melee meets a player: GE_TRACEHITS logs it (port/net/hits.cpp)
 ge_give_weapon         # a weapon goes into an inventory: Weapon Randomizer swaps it for a random one with random attachments (port/fun/randomizer.cpp)
 ge_npc_attach_gun      # a guard is given its gun: Weapon Randomizer swaps the row for a random weapon with random attachments (port/fun/randomizer.cpp)
 ge_select_weapon       # a weapon is taken out by its id: Weapon Randomizer takes out what the level's weapon was swapped for (port/fun/randomizer.cpp)

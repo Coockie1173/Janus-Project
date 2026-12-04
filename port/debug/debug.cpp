@@ -6,7 +6,8 @@
 //(ZR 0004, ZL 0080, R 0200, L 2000, a 0010, b 0040, x 0008, y 0020)
 //GE_KEYS="5:F1 6:Down 7:Return 9:Left_Shift" press keys, SDL's names with _ for a space
 //GE_MOUSEMOVE="66-67:300,0" fake mouse motion in pixels a second (x right, y down)
-//GE_DEV_FACE="90-150" turn the view to another player of the network game then (to see its body)
+//GE_DEV_FACE="90-150" turn the view to another player of the network game then (to see its body, to shoot it), dev builds only
+//GE_DEV_GATHER="6600-6900" hosting, put the other players 3 m in front of ours in those frames (port/net/net.cpp), dev builds only
 //GE_WHEEL="30:-1 31:2" turn the mouse wheel that many notches at that time (+ is up)
 //GE_SCAN="41,43.5,44.5,46.5,49" snapshots guest memory at those times, then lists the floats
 //(build/scan.txt) that changed over every odd interval and stood still over every even one
@@ -568,6 +569,8 @@ void face_other(float& dx) {
     const float want = std::atan2(ax, az), yaw = ldf(me + 0xDC);
     float err = std::remainder(want - yaw, 6.2831853f);
     dx += std::clamp(err * 40.0f, -60.0f, 60.0f);
+    stf(me + 0xDC, want); //at once too: in a joined game the mouse doesn't turn the player
+    st8(me + 0x8E, 0);
     static uint32_t logged = 0;
     if (ld32(kFrameCount) - logged > 120) {
         logged = ld32(kFrameCount);
@@ -677,7 +680,9 @@ void debug_install() {
             while (*q == ' ') ++q;
         }
     }
+#ifdef GE_DEV //it aims at players online: never in a build for others
     if (const char* e = std::getenv("GE_DEV_FACE")) std::sscanf(e, "%lf-%lf", &face[0], &face[1]);
+#endif
     if (const char* e = std::getenv("GE_WHEEL")) {
         std::stringstream all(e);
         for (std::string part; all >> part;) {

@@ -30,6 +30,9 @@ uint32_t estate_conflict_row(uint32_t& text); //Estate's level and its name's ha
 
 //owned.cpp
 void install_owned(); //client-owned players online
+//hits.cpp
+void install_hits(); //online the host refuses a dead attacker's shots, not only its melee
+bool hits_poke(uint32_t at); //a live patch's word that does the same on a console
 void owned_from_patch(int version); //net.cpp, the server's live patch has it (1, 2) or not (0)
 void owned_command_fill(uint32_t input, uint32_t cmd); //after ge_command_fill (input/look.cpp)
 void owned_command_write(PPCContext& c, uint32_t cmd, uint32_t stream); //behind the game's part of a command (bunnyhop.cpp)

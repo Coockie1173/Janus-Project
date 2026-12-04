@@ -152,6 +152,7 @@ void install() {
     install_cheats();
     install_online_lock();
     install_owned();
+    install_hits();
     install_randomizer();
     install_bunnyhop();
     install_teleport();
