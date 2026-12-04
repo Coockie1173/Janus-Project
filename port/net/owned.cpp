@@ -35,7 +35,8 @@
 //  ammo (the host's spare and clip going up together) is added to our spare
 //- the blend also puts the copy's whole state on ours when they've drifted apart
 //  (ge_player_state_apply 801250C0: the player state, crouch, sprinting, a fall, the gun's
-//  animation): for our own player it waits until it's been asked for kWait running
+//  animation): for our own player it waits until it's been asked for kWait running, unless the
+//  inventories differ (a spawn)
 //- the state isn't put on a player without a body: ge_player_state_apply takes the body's two parts
 //  (01020017 the body, 01020016 cp_bondfp, from the entity's +0x14C list) and gives cp_bondfp to the
 //  animation lookup (fn_80168C50 > fn_803062D0) without a check for 0. a player made with no skin
@@ -105,10 +106,12 @@ struct Gun
 	bool operator==(const Gun& o) const { return held == o.held && flags == o.flags && ammo[0] == o.ammo[0] && ammo[1] == o.ammo[1]; }
 };
 Gun g_lastOurs, g_lastHost;
+uint32_t g_ammoIds[2]{}; //our gun's two kinds of ammo, and how many of them the host's copy had, the blend before this one's
+int32_t g_hostAmmo[2]{};
 bool g_lastSeen{ false }; //g_lastHost is the blend before this one's
 float g_gunStale{ 0 }, g_stateWait{ 0 }, g_blendTime{ 0 };
 uint32_t g_ownBlend{ 0 }; //the drawn controller while its blend keeps our own
-bool g_stateAsked{ false };
+bool g_stateAsked{ false }, g_ownKit{ false }; //g_ownKit: our inventory is the host copy's, this blend
 uint32_t g_apartFrames{ 0 }, g_askedFrames{ 0 }, g_blends{ 0 }; //GE_TRACEOWNED's tally
 
 bool On() { return g_version > 0 && network_game(); }
@@ -244,6 +247,27 @@ std::string Items(uint32_t ctrl)
 	return s;
 }
 
+//GE_TRACEOWNED: our own player's hand and the host copy's, each frame they change, and each shot
+//(the clip of the gun in the hand going down) on either
+Gun GunOf(PPCContext& c, uint32_t ctrl, uint32_t ids[3]);
+void TraceHand(PPCContext& c, uint32_t drawn, uint32_t copy)
+{
+	if (!g_trace || !guest_ptr(drawn) || !guest_ptr(copy) || drawn != local_controller()) return;
+	static uint32_t said{ ~0u };
+	const uint32_t now{ (uint32_t)ld8(drawn + kInHand) << 24 | (uint32_t)ld8(drawn + kChangingTo) << 16 | (uint32_t)ld8(copy + kInHand) << 8 | ld8(copy + kChangingTo) };
+	if (now != said) rt_log("goldeneye: owned: frame %u hand %d>%d, host's %d>%d", ld32(kFrameCount), (int8_t)(now >> 24), (int8_t)(now >> 16), (int8_t)(now >> 8), (int8_t)now);
+	said = now;
+	static Gun last[2];
+	uint32_t ids[3];
+	const Gun gun[2]{ GunOf(c, drawn, ids), GunOf(c, copy, ids) };
+	for (int k = 0; k < 2; ++k)
+	{
+		if (gun[k].held == last[k].held && gun[k].ammo[1] < last[k].ammo[1])
+			rt_log("goldeneye: owned: frame %u a shot %s (clip %d > %d)", ld32(kFrameCount), k ? "on the host's copy" : "here", last[k].ammo[1], gun[k].ammo[1]);
+		last[k] = gun[k];
+	}
+}
+
 //(drawn controller, its replica data): our own player keeps its place and rotation
 void Blend(PPCContext& c)
 {
@@ -257,18 +281,24 @@ void Blend(PPCContext& c)
 		if (now[0] != said[0] || now[1] != said[1])
 			rt_log("goldeneye: owned: items here %s\ngoldeneye: owned: items there %s", now[0].c_str(), now[1].c_str()), said[0] = now[0], said[1] = now[1];
 	}
-	bool keep{ On() && !Hosting() && guest_ptr(me) && guest_ptr(its) && me == g_ownEntity
+	//our own player, alive here and on the host: the host's state waits in any joined game (it plays
+	//a weapon change again), its weapon, place and how it moves are ours only with the patch. without
+	//it the copy runs our commands too and the blend takes its gun as it is, kept it drifts
+	const bool own{ On() ? me == g_ownEntity : drawn == local_controller() };
+	const bool predict{ network_game() && !Hosting() && own && guest_ptr(me) && guest_ptr(its)
 		&& ld32(drawn + kCtrlState) != kStateDead && ld32(copy + kCtrlState) != kStateDead };
+	bool keep{ predict && On() };
 	if (keep)
 	{
 		float there[3];
 		for (int k = 0; k < 3; ++k) there[k] = ldf(its + kEntityPlace + k * 4);
 		keep = Apart(me, there) < kSnap;
 	}
-	if (!keep)
+	if (!predict || (On() && !keep))
 	{
-		g_lastSeen = false;
+		if (own) g_lastSeen = false; //every replica is blended, only our own player's says
 		orig_blend(c);
+		TraceHand(c, drawn, copy);
 		return;
 	}
 	//all of how it moves stays ours, not only the place: the blend copies the copy's movement block
@@ -294,13 +324,28 @@ void Blend(PPCContext& c)
 	const Gun host{ GunOf(c, copy, hostIds) };
 	//a pickup's ammo: what the host's went up by is ours too, into the spare rounds (a reload only
 	//moves rounds from them to the clip, ammo[1])
-	if (g_lastSeen && host.held == g_lastHost.held && ours.held == host.held)
-		if (const int32_t up{ host.ammo[0] + host.ammo[1] - g_lastHost.ammo[0] - g_lastHost.ammo[1] }; up > 0)
+	//moves rounds from them to the clip, ammo[1]; when neither went down it's a gun given with its
+	//clip full: each goes up by its own). by the items of our gun's ammo in the host's inventory,
+	//whatever it has in the hand: the game gives a gun's rounds as it's changed to
+	int32_t hostAmmo[2]{};
+	for (int k = 0; k < 2; ++k)
+		if (const uint32_t item{ ItemById(copy, ids[k + 1]) }) hostAmmo[k] = (int32_t)ld32(item + kItemHas);
+	if (g_lastSeen && ids[1] == g_ammoIds[0] && ids[2] == g_ammoIds[1])
+	{
+		const int32_t up[2]{ hostAmmo[0] - g_hostAmmo[0], hostAmmo[1] - g_hostAmmo[1] };
+		if (up[0] + up[1] > 0)
 		{
-			if (g_trace) rt_log("goldeneye: owned: the host's ammo went up by %d, ours too", up);
-			ours.ammo[0] += up;
+			if (g_trace) rt_log("goldeneye: owned: the host's ammo went up by %d and %d, ours too", up[0], up[1]);
+			if (up[0] >= 0 && up[1] >= 0) ours.ammo[0] += up[0], ours.ammo[1] += up[1];
+			else ours.ammo[0] += up[0] + up[1];
 		}
+	}
+	g_ammoIds[0] = ids[1];
+	g_ammoIds[1] = ids[2];
+	g_hostAmmo[0] = hostAmmo[0];
+	g_hostAmmo[1] = hostAmmo[1];
 	const bool ownKit{ ours.held != 0 && SameItems(drawn, copy) };
+	g_ownKit = ownKit;
 	if (ownKit && Settled(drawn) && Settled(copy) && !(ours == host))
 		g_gunStale = ours == g_lastOurs && host == g_lastHost ? g_gunStale + g_blendTime : 0;
 	else
@@ -315,12 +360,12 @@ void Blend(PPCContext& c)
 		if (++g_blends % 1200 == 0)
 			rt_log("goldeneye: owned: of the last 1200 frames the weapon was apart from the host's in %u, the host's state asked for in %u", g_apartFrames, g_askedFrames), g_apartFrames = g_askedFrames = 0;
 	}
-	const bool keepGun{ ownKit && g_gunStale < kWait };
+	const bool keepGun{ On() && ownKit && g_gunStale < kWait };
 	static bool saidKit{ false };
 	if (g_trace && !ownKit && !saidKit)
 		rt_log("goldeneye: owned: the host's weapon, our inventory isn't its (%08X %03X here, %08X %03X there)", ours.held, ours.flags, host.held, host.flags);
 	saidKit = !ownKit;
-	if (ownKit && !keepGun)
+	if (On() && ownKit && !keepGun)
 	{
 		if (g_trace) rt_log("goldeneye: owned: the host's weapon after %.2f s apart (%08X %03X %d %d here, %08X %03X %d %d there)", g_gunStale,
 			ours.held, ours.flags, ours.ammo[0], ours.ammo[1], host.held, host.flags, host.ammo[0], host.ammo[1]);
@@ -335,30 +380,36 @@ void Blend(PPCContext& c)
 	orig_blend(c);
 	g_ownBlend = 0;
 	if (!g_stateAsked) g_stateWait = 0;
-	for (uint32_t i = 0; i < 4; ++i)
+	if (keep)
 	{
-		st32(me + kEntityPlace + i * 4, kept[i]);
-		st32(me + kEntityRot + i * 4, kept[4 + i]);
+		for (uint32_t i = 0; i < 4; ++i)
+		{
+			st32(me + kEntityPlace + i * 4, kept[i]);
+			st32(me + kEntityRot + i * 4, kept[4 + i]);
+		}
+		//the hand and the weapon's row are in the movement block too: what the blend made of them stays
+		//unless ours are kept
+		uint8_t blendGun[std::size(kGunBytes)];
+		for (size_t i = 0; i < std::size(kGunBytes); ++i) blendGun[i] = ld8(drawn + kGunBytes[i]);
+		for (uint32_t i = 0; i < kBlockSize / 4; ++i) st32(drawn + kBlock + i * 4, ownBlock[i]);
+		for (size_t i = 0; i < std::size(kGunBytes); ++i) st8(drawn + kGunBytes[i], blendGun[i]);
+		for (uint32_t i = 0; i < kLiveSize / 4; ++i) st32(drawn + kLive + i * 4, own71C[i]);
+		for (uint32_t i = 0; i < 3; ++i) st32(drawn + kLive2 + i * 4, own1C0[i]);
+		for (size_t i = 0; i < std::size(kLook); ++i) st32(drawn + kLook[i], ownLook[i]);
+		if (guest_ptr(body)) st16(body + kBodyFlags, bodyFlags);
 	}
-	//the hand and the weapon's row are in the movement block too: what the blend made of them stays
-	//unless ours are kept
-	uint8_t blendGun[std::size(kGunBytes)];
-	for (size_t i = 0; i < std::size(kGunBytes); ++i) blendGun[i] = ld8(drawn + kGunBytes[i]);
-	for (uint32_t i = 0; i < kBlockSize / 4; ++i) st32(drawn + kBlock + i * 4, ownBlock[i]);
-	for (size_t i = 0; i < std::size(kGunBytes); ++i) st8(drawn + kGunBytes[i], blendGun[i]);
-	for (uint32_t i = 0; i < kLiveSize / 4; ++i) st32(drawn + kLive + i * 4, own71C[i]);
-	for (uint32_t i = 0; i < 3; ++i) st32(drawn + kLive2 + i * 4, own1C0[i]);
-	for (size_t i = 0; i < std::size(kLook); ++i) st32(drawn + kLook[i], ownLook[i]);
-	if (guest_ptr(body)) st16(body + kBodyFlags, bodyFlags);
 	//the inventory the host had us take must still be the one our numbers are into
 	const uint32_t inHand{ ItemAt(drawn, (int8_t)gunBytes[4]) };
-	if (!keepGun || items != ld32(drawn + kItemCount) || (inHand ? ld32(inHand) : 0) != ours.held) return;
-	for (size_t i = 0; i < std::size(kGunBytes); ++i) st8(drawn + kGunBytes[i], gunBytes[i]);
-	st16(drawn + kGunHalf, gunHalf);
-	st32(drawn + kGunWord, gunWord);
-	if (const uint32_t item{ ItemById(drawn, ids[0]) }) st16(item + kItemFlags, (uint16_t)ours.flags);
-	for (int k = 0; k < 2; ++k)
-		if (const uint32_t item{ ItemById(drawn, ids[k + 1]) }) st32(item + kItemHas, (uint32_t)ours.ammo[k]);
+	if (keepGun && items == ld32(drawn + kItemCount) && (inHand ? ld32(inHand) : 0) == ours.held)
+	{
+		for (size_t i = 0; i < std::size(kGunBytes); ++i) st8(drawn + kGunBytes[i], gunBytes[i]);
+		st16(drawn + kGunHalf, gunHalf);
+		st32(drawn + kGunWord, gunWord);
+		if (const uint32_t item{ ItemById(drawn, ids[0]) }) st16(item + kItemFlags, (uint16_t)ours.flags);
+		for (int k = 0; k < 2; ++k)
+			if (const uint32_t item{ ItemById(drawn, ids[k + 1]) }) st32(item + kItemHas, (uint32_t)ours.ammo[k]);
+	}
+	TraceHand(c, drawn, copy);
 }
 
 //(controller, the state of another) in our own player's blend: the host's state waits kWait
@@ -383,12 +434,13 @@ void StateApply(PPCContext& c)
 	}
 	if (!g_ownBlend || c.r[3] != g_ownBlend)
 	{
+		if (g_trace && c.r[3] == local_controller() && !Hosting()) rt_log("goldeneye: owned: frame %u the host's state put on ours (state %u, hand %d>%d)", ld32(kFrameCount), ld32(c.r[3] + kCtrlState), (int8_t)ld8(c.r[3] + kInHand), (int8_t)ld8(c.r[3] + kChangingTo));
 		orig_state_apply(c);
 		return;
 	}
 	g_stateAsked = true;
 	g_stateWait += g_blendTime;
-	if (g_stateWait < kWait) return;
+	if (g_stateWait < kWait && g_ownKit) return; //not the inventory: a spawn, the host's at once
 	if (g_trace) rt_log("goldeneye: owned: the host's state after %.2f s apart (state %u)", g_stateWait, ld32(c.r[3] + kCtrlState));
 	g_stateWait = 0;
 	orig_state_apply(c);
@@ -576,6 +628,7 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 
 void install_owned()
 {
+
 	g_trace = std::getenv("GE_TRACEOWNED") != nullptr;
 	write_bit = ppc_lookup(kWriteBit);
 	write_float = ppc_lookup(kWriteFloat);
