@@ -496,6 +496,7 @@ void PlayerWrite(PPCContext& c)
 		}
 	}
 	const uint32_t ctrl = c.r[3], stream = c.r[4];
+	hits_player_written(ctrl);
 	orig_player_write(c);
 	if (!modded_lobby()) return;
 	const uint32_t ms = HostPingOf(ctrl);

@@ -33,6 +33,7 @@ void install_owned(); //client-owned players online
 //hits.cpp
 void install_hits(); //online the host refuses a dead attacker's shots, not only its melee
 bool hits_poke(uint32_t at); //a live patch's word that does the same on a console
+void hits_player_written(uint32_t ctrl); //ge_player_write on the host: where the player is, for checking hits on it
 void owned_from_patch(int version); //net.cpp, the server's live patch has it (1, 2) or not (0)
 void owned_command_fill(uint32_t input, uint32_t cmd); //after ge_command_fill (input/look.cpp)
 void owned_command_write(PPCContext& c, uint32_t cmd, uint32_t stream); //behind the game's part of a command (bunnyhop.cpp)
