@@ -36,7 +36,8 @@
 //- the blend also puts the copy's whole state on ours when they've drifted apart
 //  (ge_player_state_apply 801250C0: the player state, crouch, sprinting, a fall, the gun's
 //  animation): for our own player it waits until it's been asked for kWait running, unless the
-//  inventories differ (a spawn)
+//  inventories differ (a spawn). owning its player, while ours and the copy's are both how it moves
+//  (kMoveStates) it isn't put on at all
 //- the state isn't put on a player without a body: ge_player_state_apply takes the body's two parts
 //  (01020017 the body, 01020016 cp_bondfp, from the entity's +0x14C list) and gives cp_bondfp to the
 //  animation lookup (fn_80168C50 > fn_803062D0) without a check for 0. a player made with no skin
@@ -44,6 +45,7 @@
 //  that a joined console still reads (fn_80127A20 at 80128178), guest read at 0x1C
 //every console in the game needs it, it changes what a command is
 #include "ge.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -74,6 +76,11 @@ const size_t kPosesKept{ 4096 };
 const float kSprintMost{ 4.0f }, kSprintStep{ 1.0f / 256.0f }, kFallMost{ 64.0f }, kFallStep{ 1.0f / 64.0f };
 const int kFallFresh{ 30 };
 const float kWait{ 1.0f }; //seconds the host's word on the weapon or the state waits
+//how a player moves (+0x704, Ghidra's PlayerStates): standing, moving, sprinting, landing, climbing or
+//vaulting, a melee, sliding. a console that owns its player decides these itself: the host's copy runs
+//each a round trip later (at 500 ms a climb there still goes on after ours ended) and its state put
+//on ours mid-climb or mid-sprint held it in the air or slowed it down
+const uint32_t kMoveStates[]{ 1, 2, 3, 4, 8, 9, 0x24 };
 const uint32_t kCtrlFrameTime{ 0x578 }, kItemCount{ 0xC48 }, kItems{ 0xC4C }, kItemSize{ 0x10 }, kItemHas{ 0x4 }, kItemFlags{ 0xC };
 const uint16_t kItemMode{ 7 }; //the flags' low bits, the rest the attachments (ge_give_weapon 8014B460)
 const uint32_t kInHand{ 0xC96 }, kChangingTo{ 0xC97 };
@@ -110,6 +117,7 @@ uint32_t g_ammoIds[2]{}; //our gun's two kinds of ammo, and how many of them the
 int32_t g_hostAmmo[2]{};
 bool g_lastSeen{ false }; //g_lastHost is the blend before this one's
 float g_gunStale{ 0 }, g_stateWait{ 0 }, g_blendTime{ 0 };
+uint32_t g_ownState{ 0 }, g_hostState{ 0 }; //the states before the blend, ours and the host's copy's
 uint32_t g_ownBlend{ 0 }; //the drawn controller while its blend keeps our own
 bool g_stateAsked{ false }, g_ownKit{ false }; //g_ownKit: our inventory is the host copy's, this blend
 uint32_t g_apartFrames{ 0 }, g_askedFrames{ 0 }, g_blends{ 0 }; //GE_TRACEOWNED's tally
@@ -377,6 +385,8 @@ void Blend(PPCContext& c)
 	for (size_t i = 0; i < std::size(kGunBytes); ++i) gunBytes[i] = ld8(drawn + kGunBytes[i]);
 	const uint16_t gunHalf{ ld16(drawn + kGunHalf) };
 	const uint32_t gunWord{ ld32(drawn + kGunWord) }, items{ ld32(drawn + kItemCount) };
+	g_ownState = ld32(drawn + kCtrlState);
+	g_hostState = ld32(copy + kCtrlState);
 	g_ownBlend = drawn;
 	g_stateAsked = false;
 	orig_blend(c);
@@ -440,10 +450,12 @@ void StateApply(PPCContext& c)
 		orig_state_apply(c);
 		return;
 	}
+	const auto moving{ [](uint32_t state) { return std::find(std::begin(kMoveStates), std::end(kMoveStates), state) != std::end(kMoveStates); } };
+	if (On() && g_ownKit && moving(g_ownState) && moving(g_hostState)) return; //ours, however long they differ
 	g_stateAsked = true;
 	g_stateWait += g_blendTime;
 	if (g_stateWait < kWait && g_ownKit) return; //not the inventory: a spawn, the host's at once
-	if (g_trace) rt_log("goldeneye: owned: the host's state after %.2f s apart (state %u)", g_stateWait, ld32(c.r[3] + kCtrlState));
+	if (g_trace) rt_log("goldeneye: owned: the host's state after %.2f s apart (ours %u, the host's %u)", g_stateWait, g_ownState, g_hostState);
 	g_stateWait = 0;
 	orig_state_apply(c);
 }
@@ -630,7 +642,6 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 
 void install_owned()
 {
-
 	g_trace = std::getenv("GE_TRACEOWNED") != nullptr;
 	write_bit = ppc_lookup(kWriteBit);
 	write_float = ppc_lookup(kWriteFloat);
