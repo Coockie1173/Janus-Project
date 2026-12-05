@@ -93,7 +93,8 @@ const uint32_t kFallDamageOn{ 0x806EBA7D }, kFallHurts{ 0x806EECF4 }, kFallScale
 const uint32_t kHurtSound{ 0x2D7015A9 }, kFallKind{ 0xC };
 const uint32_t kCharacterSound{ 0x80283F60 }, kDie{ 0x80110170 };
 
-std::atomic<int> g_version{ 0 }; //0 off, else the patch's
+std::atomic<int> g_version{ 0 }; //0 off, else the patch's: 1, 2 the sprint and falls, 3 the movement state kept too (the
+//port keeps it with 2 as well, it changes nothing on the wire)
 bool g_trace{ false };
 struct Pose { float place[3], yaw, pitch, sprint{ 0 }; bool landed{ false }; uint32_t landings{ 0 }; float fallen{ 0 }; };
 std::unordered_map<uint32_t, Pose> g_poses; //by the command
@@ -123,7 +124,7 @@ bool g_stateAsked{ false }, g_ownKit{ false }; //g_ownKit: our inventory is the 
 uint32_t g_apartFrames{ 0 }, g_askedFrames{ 0 }, g_blends{ 0 }; //GE_TRACEOWNED's tally
 
 //a modded game is the port's alone: every console owns its player there, patch or not (kPortProtocol 8)
-int Version() { return modded_lobby() ? 2 : g_version.load(); }
+int Version() { return modded_lobby() ? 3 : g_version.load(); }
 bool On() { return Version() > 0 && network_game(); }
 bool Two() { return Version() >= 2 && network_game(); }
 bool Hosting() { return ld32(kNetServer) != 0; }
@@ -526,7 +527,7 @@ void Hurt(PPCContext& c, uint32_t ctrl, float fallen)
 
 void owned_from_patch(int version)
 {
-	if (version != g_version) rt_log("goldeneye: client-owned players %s (the server's live patch)", version ? (version >= 2 ? "on, with sprint and falls" : "on") : "off");
+	if (version != g_version) rt_log("goldeneye: client-owned players %s (the server's live patch)", version >= 3 ? "on, with sprint and falls, the movement state its own" : version == 2 ? "on, with sprint and falls" : version ? "on" : "off");
 	g_version = version;
 }
 

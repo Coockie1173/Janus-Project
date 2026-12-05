@@ -22,7 +22,8 @@ namespace ge {
 //- writes into the dol's data and bss are made, the same as on a console
 //- writes into code are made only for a patch we know, done our own way instead
 //  (client-owned players, owned.cpp, by its write of li r3, 0x58 at 801C50F8, or 0x68 for its
-//  second version with the sprint and falls)
+//  second version with the sprint and falls; the third, the movement state its own, is the second's
+//  with li r8, 0x31E in its cave: WANIM's mask of the states a joined console keeps)
 //- so is the welcome message (a GameText hash that becomes a bare "%s" for the server's popup)
 //- and Mr. White's Estate in Conflict (estate.cpp)
 //- a write of the word the code already has changes nothing (a patch's undoing of an older one)
@@ -48,6 +49,7 @@ const Range kDolData[]{ { 0x80006740, 0x80006800 }, { 0x8053AC80, 0x806F3878 } }
 
 //client-owned players: the code it writes, done by owned.cpp here
 const uint32_t kOwnedMark = 0x801C50F8, kOwnedMarkWord = 0x38600058, kOwnedMarkWord2 = 0x38600068;
+const uint32_t kOwnedStatesWord = 0x3900031E; //li r8, 0x31E: the third version's (owned/build.py WANIM)
 const Range kOwnedCaves[]{ { 0x801BD470, 0x801BE554 }, { 0x80492340, 0x80494AA8 } }; //the network-debug renderer, then (from v2.2) an unused log family
 const uint32_t kOwnedHooks[]{ 0x801C50F8, 0x801C5150, 0x801BCBA8, 0x801D17B4, 0x801D1C34, 0x801D1FD8, 0x80129AC4, 0x8012AE20, 0x8012AEA8, 0x8012AEB8, 0x8012B9F8, 0x801215D8, 0x8012B004, 0x8012B720 };
 
@@ -129,13 +131,15 @@ void ApplyPatch(PPCContext& c)
 	}
 	const uint32_t pokes = std::min(ld32(kPatchCopy + kPatchPokes), (kPatchSize - kPatchPokeData) / 8);
 	int owned = 0;
+	bool ownStates = false;
 	for (uint32_t i = 0; i < pokes; ++i)
-		if (ld32(kPatchCopy + kPatchPokeData + i * 8) == kOwnedMark)
-		{
-			const uint32_t word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
-			if (word == kOwnedMarkWord) owned = 1;
-			else if (word == kOwnedMarkWord2) owned = 2;
-		}
+	{
+		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		if (at == kOwnedMark && word == kOwnedMarkWord) owned = 1;
+		else if (at == kOwnedMark && word == kOwnedMarkWord2) owned = 2;
+		else if (word == kOwnedStatesWord && InAny(at, kOwnedCaves)) ownStates = true;
+	}
+	if (owned == 2 && ownStates) owned = 3;
 	//the welcome message: its branch and every word of its cave as we know them
 	bool welcomeHook = false;
 	uint32_t welcomeWords = 0;
