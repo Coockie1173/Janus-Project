@@ -207,7 +207,8 @@ uint32_t net_text(uint32_t hash)
 //word (bd_interp_set_time's two calls in fn_801B8B10, a network player is made). the game's 0.1,
 //ten a second
 //- in a modded game every console is the port: 120 a second
-//- over Nintendo WFC the server's live patch's, when it sets one, else the same 120
+//- over Nintendo WFC the server's live patch's, when it sets one, else the game's ten: the Wiis
+//  there are hosts too, and a port host sending them 120 a second makes them lag hard
 //the host can't send more often than it draws, so it's the most frames a second this console
 //runs at, when that's less (else its timer falls behind and sends every frame anyway)
 //a joined console doesn't go by its own word: it blends over how far apart the host's updates
@@ -217,14 +218,16 @@ namespace
 {
 
 const float kGameTick = 0.1f, kPortTickRate = 120.0f;
+const float kSpreadsMore = 3.0f; //how many of the spread the blend time has over the gap
 const float kUpdateEase = 0.1f, kUpdateLongest = 0.5f; //how much of a gap goes into the measured one, gaps over this are a pause
 float g_update_gap = 0; //seconds between the host's updates as measured, 0 before any (the game's thread only)
+float g_update_spread = 0; //how far a gap is from that on average: the others are drawn over a few of it more
 
 float NetTick()
 {
 	static const float asked = [] { const char* e = std::getenv("GE_NET_TICK"); return e ? (float)std::atof(e) : 0.0f; }();
 	float rate = asked > 0 ? asked : kPortTickRate;
-	if (asked <= 0 && !modded_lobby() && g_patch_tick > 0) rate = 1.0f / g_patch_tick;
+	if (asked <= 0 && !modded_lobby()) rate = 1.0f / (g_patch_tick > 0 ? g_patch_tick.load() : kGameTick);
 	float most = (float)fps_limit();
 	if (vsync())
 	{
@@ -241,7 +244,7 @@ void UpdateTick()
 	if (ldf(kNetTick) != tick) stf(kNetTick, tick);
 	if (tick != said && std::getenv("GE_TRACE")) rt_log("goldeneye: online: the tick is %.1f a second", 1.0f / tick);
 	said = tick;
-	if (!network_game()) g_update_gap = 0;
+	if (!network_game()) g_update_gap = g_update_spread = 0;
 }
 
 //a player's state came from the host: the gap since the last frame one did
@@ -253,7 +256,11 @@ void NoteUpdate()
 	if (now == frame) return;
 	const auto t = std::chrono::steady_clock::now();
 	const float gap = std::chrono::duration<float>(t - last).count();
-	if (frame != ~0u && gap > 0 && gap < kUpdateLongest) g_update_gap = g_update_gap > 0 ? g_update_gap + (gap - g_update_gap) * kUpdateEase : gap;
+	if (frame != ~0u && gap > 0 && gap < kUpdateLongest)
+	{
+		g_update_gap = g_update_gap > 0 ? g_update_gap + (gap - g_update_gap) * kUpdateEase : gap;
+		g_update_spread += (std::fabs(gap - g_update_gap) - g_update_spread) * kUpdateEase;
+	}
 	frame = now;
 	last = t;
 }
@@ -669,6 +676,146 @@ const double kMaxCommandMs = 255.0;
 struct CommandTime { uint32_t frame = ~0u; double left = 0; uint8_t sent = 0; };
 CommandTime g_commandTime;
 
+//a joined console over Nintendo WFC with client-owned players sends kGameFps commands a second, as
+//a Wii does, not one a frame: at 144 the Wii hosting stepped our player 144 times a second and
+//lagged hard. bdClient still makes one every frame and steps our own player by it (smooth here);
+//only the send (803DDCA4, its +0x8C's vtable +0x10) is left out in between, the call taken to a
+//blr. the one that goes carries the time of every frame since the last one and the buttons pressed
+//or held in any of them (a new press sends at once), our place is the latest (owned.cpp), the host steps it once as it does a Wii's
+//(bdClient's own period, +0x7C, would do the sending but step our player only as often too)
+//after the send (803DDCA8) the command gets its own frame's time and buttons back for our step
+//GE_NET_COMMANDS=a second sets it (0 one a frame, the game's)
+const uint32_t kCommandSend = 0x803DDCA4, kCommandSent = 0x803DDCA8;
+const uint32_t kJustReturn = 0x80006800; //a blr (TRKUARTInterruptHandler)
+const uint32_t kCmdButtons[]{ 0x34, 0x38 }; //pressed, held
+
+struct Held { uint32_t input = 0, buttons[2]{}, last = 0; }; //the buttons since the last one went, last frame's pressed
+
+struct Spread
+{
+	bool on = false, goes = true; //this frame: commands spread out, and this one goes to the host
+	double phase = 0; //ms since the last one went, less what was due
+	uint32_t waited = 0; //ms of the frames since the last one went, this one's too
+	uint32_t cmd = 0; //the command on its way, its own time and buttons
+	uint8_t own = 0;
+	uint32_t ownButtons[2]{};
+	bool changed = false;
+	std::vector<Held> held; //by the input object
+};
+Spread g_spread;
+bool g_spreadHooked = false; //the commit, the send and after it all hooked
+
+float CommandRate()
+{
+	static const float asked = [] { const char* e = std::getenv("GE_NET_COMMANDS"); return e ? (float)std::atof(e) : (float)kGameFps; }();
+	return asked;
+}
+
+bool SpreadOn()
+{
+	return g_spreadHooked && CommandRate() > 0 && network_game() && !modded_lobby() && ld32(kNetHost) == 0 && owned_on();
+}
+
+//(the command, its own time in ms, the frame's first)
+void SpreadTime(uint32_t cmd, uint8_t own, bool first)
+{
+	Spread& s = g_spread;
+	if (first)
+	{
+		const bool was = s.on;
+		s.on = SpreadOn();
+		if (s.on != was && std::getenv("GE_TRACE"))
+			rt_log("goldeneye: online: our commands go to the host %s", s.on ? "spread out, as a Wii's" : "one a frame");
+		if (!s.on)
+		{
+			s.goes = true;
+			s.phase = 0;
+			s.waited = 0;
+			s.held.clear();
+		}
+		else
+		{
+			const double period = 1000.0 / CommandRate();
+			if (s.goes) s.waited = 0; //the last frame's went
+			s.phase += own;
+			s.waited = std::min<uint32_t>(s.waited + own, (uint32_t)kMaxCommandMs);
+			s.goes = s.phase >= period;
+			if (s.goes) s.phase = std::min(s.phase - period, period);
+		}
+	}
+	s.cmd = cmd;
+	s.own = own;
+	s.changed = false;
+	if (s.on && s.goes) st8(cmd + kCommandTime, (uint8_t)s.waited);
+}
+
+//after the fill: what was pressed or held in the frames left out goes with the next one (+0x34 the
+//pressed, +0x38 the held: a tap shorter than the gap still reaches the host, a release a gap late at
+//most). a button newly pressed sends this frame's at once: a shot goes with the aim it was fired with
+void SpreadButtons(uint32_t input, uint32_t cmd)
+{
+	Spread& s = g_spread;
+	if (!s.on || cmd != s.cmd || !guest_ptr(cmd)) return;
+	auto it = std::find_if(s.held.begin(), s.held.end(), [&](const Held& h) { return h.input == input; });
+	if (it == s.held.end()) it = s.held.insert(s.held.end(), Held{ input });
+	uint32_t own[2];
+	for (int k = 0; k < 2; ++k) own[k] = ld32(cmd + kCmdButtons[k]);
+	const bool fresh = (own[0] & ~it->last) != 0;
+	it->last = own[0];
+	if (!s.goes && fresh) //sent now, the next one a whole gap on
+	{
+		s.goes = true;
+		s.phase = 0;
+		st8(cmd + kCommandTime, (uint8_t)s.waited);
+	}
+	if (!s.goes)
+	{
+		for (int k = 0; k < 2; ++k) it->buttons[k] |= own[k];
+		return;
+	}
+	s.changed = false;
+	for (int k = 0; k < 2; ++k)
+	{
+		s.ownButtons[k] = own[k];
+		if ((own[k] | it->buttons[k]) != own[k])
+		{
+			st32(cmd + kCmdButtons[k], own[k] | it->buttons[k]);
+			s.changed = true;
+		}
+		it->buttons[k] = 0;
+	}
+}
+
+//(the command buffer) a command left out is taken back off the ring (+0x104 the count, the slot the
+//next one goes into): the sequence the host sees has no gap, else bdServer (fn_803E7B90) takes the
+//missing ones as lost and plays the last one again for them, a press three times. a lost packet's
+//are the ring's last two, the commands that went before
+PPCFunc orig_command_commit = nullptr;
+const uint32_t kBufferCount = 0x104;
+void CommandCommit(PPCContext& c)
+{
+	const uint32_t buffer = c.r[3];
+	orig_command_commit(c);
+	if (g_spread.on && !g_spread.goes && guest_ptr(buffer)) st16(buffer + kBufferCount, (uint16_t)(ld16(buffer + kBufferCount) - 1));
+}
+
+//before bdClient's send: left out in between
+void CommandSend(PPCContext& c)
+{
+	if (g_spread.on && !g_spread.goes) c.ctr = kJustReturn;
+}
+
+//after it: our own step goes by our own frame
+void CommandSent(PPCContext&)
+{
+	Spread& s = g_spread;
+	if (!s.on || !s.goes || !guest_ptr(s.cmd)) return;
+	st8(s.cmd + kCommandTime, s.own);
+	if (s.changed)
+		for (int k = 0; k < 2; ++k) st32(s.cmd + kCmdButtons[k], s.ownButtons[k]);
+	s.changed = false;
+}
+
 //(f1 seconds, the command)
 void SetCommandTime(PPCContext& c)
 {
@@ -709,15 +856,35 @@ void SetCommandTime(PPCContext& c)
 		}
 	}
 	st8(c.r[3] + kCommandTime, sent);
+	SpreadTime(c.r[3], sent, first);
 }
 
 } //namespace
+
+void net_command_filled(uint32_t input, uint32_t cmd)
+{
+	SpreadButtons(input, cmd);
+}
+
+bool net_command_goes_out()
+{
+	return !g_spread.on || g_spread.goes;
+}
 
 void install_command_time()
 {
 	rt_state_register("command_time", [](StateIO& io) { io.pod(g_commandTime); });
 	if (!ppc_hook("bd_command_set_time", SetCommandTime))
 		rt_log("goldeneye: bd_command_set_time is not hooked in this build, online a player's step loses the part of a millisecond every frame");
+	orig_command_commit = ppc_hook("bd_command_commit", CommandCommit);
+	if (!orig_command_commit || !ppc_site(kCommandSend, CommandSend) || !ppc_site(kCommandSent, CommandSent))
+	{
+		if (orig_command_commit) ppc_hook("bd_command_commit", orig_command_commit);
+		ppc_site(kCommandSend, nullptr);
+		ppc_site(kCommandSent, nullptr);
+		rt_log("goldeneye: no hooks at bdClient's command buffer and send in this build, a joined console sends one every frame");
+	}
+	else g_spreadHooked = true;
 }
 
 //the other players, as a joined console draws them: every 0.1 s the host sends where a player
@@ -762,13 +929,13 @@ void BlendShare(PPCContext& c)
 	const uint32_t data = c.r[3];
 	if (g_update_gap > 0 && network_game() && ld32(kNetHost) == 0 && std::find(std::begin(g_blends), std::end(g_blends), data) != std::end(g_blends))
 	{
-		const float blend = g_update_gap + g_blend_more;
+		const float blend = g_update_gap + kSpreadsMore * g_update_spread + g_blend_more; //uneven updates: room for a late one
 		if (ldf(data + kBlendTime) != blend) stf(data + kBlendTime, blend);
 		static const bool trace = std::getenv("GE_TRACE") != nullptr;
 		static uint32_t said = 0;
 		if (trace && ld32(kFrameCount) - said >= 600)
 		{
-			rt_log("goldeneye: online: the host's updates come %.1f a second, the others are drawn to each over %.3f s", 1.0f / g_update_gap, blend);
+			rt_log("goldeneye: online: the host's updates come %.1f a second (spread %.1f ms), the others are drawn to each over %.3f s", 1.0f / g_update_gap, g_update_spread * 1000, blend);
 			said = ld32(kFrameCount);
 		}
 	}

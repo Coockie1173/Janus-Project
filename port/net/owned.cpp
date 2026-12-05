@@ -525,6 +525,11 @@ void Hurt(PPCContext& c, uint32_t ctrl, float fallen)
 
 } //namespace
 
+bool owned_on()
+{
+	return On();
+}
+
 void owned_from_patch(int version)
 {
 	if (version != g_version) rt_log("goldeneye: client-owned players %s (the server's live patch)", version >= 3 ? "on, with sprint and falls, the movement state its own" : version == 2 ? "on, with sprint and falls" : version ? "on" : "off");
@@ -551,7 +556,7 @@ void owned_command_fill(uint32_t input, uint32_t cmd)
 	p.landed = g_fresh > 0;
 	p.landings = g_landings;
 	p.fallen = g_fallen;
-	if (g_fresh > 0) --g_fresh;
+	if (g_fresh > 0 && net_command_goes_out()) --g_fresh; //counted in commands that reach the host
 	Keep(cmd, p);
 }
 

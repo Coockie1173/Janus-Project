@@ -216,3 +216,6 @@ at 800C29A8            # Oddjob's hats: every player gets one on Estate
 at 800C29C0
 at 804CA810            # the players' ambient colour: the dark one lighter
 at 8000E09C            # the host's map: a Japanese host's Estate is ours
+bd_command_commit      # a command left out isn't kept in the ring: the host sees no gap and replays none (port/net/net.cpp)
+at 803DDCA4            # bdClient's send of a command: a joined console's go out kGameFps a second over WFC (port/net/net.cpp)
+at 803DDCA8            # after it: the command's own time back for our step

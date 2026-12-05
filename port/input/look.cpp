@@ -253,6 +253,7 @@ void command_fill(PPCContext& c) {
     lean_command_fill(cmd);
     net_command_look(cmd, now != frame);
     bunnyhop_command(cmd);
+    net_command_filled(input, cmd); //before owned: it decides whether this one goes
     owned_command_fill(input, cmd);
     frame = now;
 }
@@ -263,6 +264,9 @@ void input_copy(PPCContext& c) {
     //a player's look is stepped from here on, not in its controller's update: the limits are this player's
     if (guest_ptr(ctrl)) set_pitch_limit(g_pitch_limit_now = pitch_limit_of(ctrl));
     uint32_t cmd = c.r[4];
+    static const bool trace_cmd = std::getenv("GE_TRACECMD") != nullptr;
+    if (trace_cmd && network_game() && guest_ptr(cmd) && guest_ptr(ctrl) && ctrl != local_controller() && (ld32(cmd + 0x34) || ld32(cmd + 0x38)))
+        rt_log("cmd in: frame %u ctrl %08X pressed %08X held %08X, %u ms", ld32(kFrameCount), ctrl, ld32(cmd + 0x34), ld32(cmd + 0x38), (unsigned)ld8(cmd + 4));
     owned_input(c, ctrl, cmd);
     uint32_t kept = bunnyhop_input(ctrl, cmd);
     orig_input_copy(c);
