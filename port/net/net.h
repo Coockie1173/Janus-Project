@@ -20,6 +20,7 @@ void net_trace_controller(uint32_t ctrl, uint32_t player, bool own); //GE_NETTRA
 float net_pitch_range(); //how far up and down it goes to the others, radians
 void install_ping(); //the scoreboard of a modded network game has every player's ping next to the name, the host sends them
 bool show_ping();
+uint32_t net_host_ping_ms(uint32_t ctrl); //on the host: the round trip of the controller's console in ms, 0 for the host's own, ~0 when unknown
 void set_show_ping(bool on);
 void net_write_number(PPCContext& c, uint32_t stream, uint32_t value, uint32_t most); //a ranged number 0..most into a player's state or a command (its stream)
 uint32_t net_read_number(PPCContext& c, uint32_t stream, uint32_t most, uint32_t otherwise); //and back, otherwise when it can't be read
@@ -33,9 +34,11 @@ uint32_t estate_conflict_row(uint32_t& text); //Estate's level and its name's ha
 //owned.cpp
 void install_owned(); //client-owned players online
 //hits.cpp
-void install_hits(); //online the host refuses a dead attacker's shots, not only its melee
-bool hits_poke(uint32_t at); //a live patch's word that does the same on a console
-void hits_player_written(uint32_t ctrl); //ge_player_write on the host: where the player is, for checking hits on it
+void install_hits(); //online the host puts hits on in the order they were fired, a dead attacker's refused
+bool hits_poke(uint32_t at); //a live patch's word that does the same on a Wii host
+void hits_player_written(uint32_t ctrl);
+bool hits_damage(PPCContext& c); //ge_player_damage on the host: true when a hit is held, to be put on in the order it was fired
+void hits_frame(PPCContext& c); //once a frame: the held hits whose time has come //ge_player_write on the host: where the player is, for checking hits on it
 void owned_from_patch(int version); //net.cpp, the server's live patch has it (1, 2) or not (0)
 void owned_command_fill(uint32_t input, uint32_t cmd); //after ge_command_fill (input/look.cpp)
 bool owned_on(); //client-owned players in this network game

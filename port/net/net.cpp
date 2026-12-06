@@ -166,6 +166,7 @@ void ApplyPatch(PPCContext& c)
 		const char* what;
 		if (at & 3) { ++elsewhere; what = "left out (not aligned)"; }
 		else if (InAny(at, kDolData)) { st32(at, word); ++made; what = "made"; }
+		else if (hits_poke(at)) { ++ours; what = "who shot first, done here (always)"; }
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
 		else if (welcome && at == kWelcomeHook) { ++ours; what = "welcome message, done here"; }
 		else if (welcome && at >= kWelcomeCave && at < kWelcomeCaveEnd) { st32(at, word); ++ours; what = "welcome message's cave, made"; }
@@ -175,7 +176,6 @@ void ApplyPatch(PPCContext& c)
 			++ours;
 			what = "Mr. White's Estate, done here";
 		}
-		else if (hits_poke(at)) { ++ours; what = "a dead attacker's hits refused, done here (always)"; }
 		else if (InAny(at, kDolCode) && ld32(at) == word) { ++ours; what = "the code's own word, nothing to do"; }
 		else if (InAny(at, kDolCode)) { ++code; what = "left out (code)"; }
 		else { ++elsewhere; what = "left out (not the dol's)"; }
@@ -481,6 +481,17 @@ uint32_t HostPingOf(uint32_t ctrl)
 	}
 	return kPingNone;
 }
+
+} //namespace
+
+uint32_t net_host_ping_ms(uint32_t ctrl)
+{
+	const uint32_t ms = HostPingOf(ctrl);
+	return ms == kPingHost ? 0 : ms == kPingNone ? ~0u : ms;
+}
+
+namespace
+{
 
 //(r3 the controller, r4 the stream, r5 the state). bunnyhopping's after the ping (bunnyhop.cpp), then the skin (character.cpp)
 void PlayerWrite(PPCContext& c)

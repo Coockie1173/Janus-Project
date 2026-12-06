@@ -129,7 +129,7 @@ void Damage(PPCContext& c)
 	const bool taken{ !g_god || !ours || !Campaign() };
 	static int said = 0;
 	if (g_trace && ours && said < 8 && ++said) rt_log("goldeneye: cheats: a hurt of %.2f (kind %u) by %08X %s, health %.2f", c.f[1], c.r[5], c.r[4], taken ? "taken" : "not taken (god mode)", ldf(hurt + 0x3A8));
-	if (taken) orig_damage(c);
+	if (taken && !hits_damage(c)) orig_damage(c);
 }
 } //namespace
 
