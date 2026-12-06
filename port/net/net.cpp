@@ -159,14 +159,14 @@ void ApplyPatch(PPCContext& c)
 	g_patch_tick = tick > 0.001f && tick <= 1.0f ? tick : 0.0f;
 	if (g_patch_tick > 0) rt_log("goldeneye: the server's live patch sets the tick to %.1f a second", 1.0f / g_patch_tick);
 	static const bool log = std::getenv("GE_NETLOG") != nullptr;
-	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0;
+	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0, shots = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
 		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
 		const char* what;
 		if (at & 3) { ++elsewhere; what = "left out (not aligned)"; }
 		else if (InAny(at, kDolData)) { st32(at, word); ++made; what = "made"; }
-		else if (hits_poke(at)) { ++ours; what = "who shot first, done here (always)"; }
+		else if (hits_poke(at)) { ++ours; ++shots; what = "who shot first, done here (always)"; }
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
 		else if (welcome && at == kWelcomeHook) { ++ours; what = "welcome message, done here"; }
 		else if (welcome && at >= kWelcomeCave && at < kWelcomeCaveEnd) { st32(at, word); ++ours; what = "welcome message's cave, made"; }
@@ -189,8 +189,8 @@ void ApplyPatch(PPCContext& c)
 	owned_from_patch(owned);
 	if (welcome != g_welcome) rt_log("goldeneye: the server's welcome message %s (the live patch)", welcome ? "on" : "off");
 	g_welcome = welcome;
-	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s, %u into code and %u elsewhere left out",
-		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", welcome ? " (welcome message)" : "", code, elsewhere);
+	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s, %u into code and %u elsewhere left out",
+		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", code, elsewhere);
 }
 
 } //namespace
