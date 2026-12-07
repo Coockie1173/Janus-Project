@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <string>
 
 namespace ge {
@@ -219,6 +220,9 @@ namespace
 {
 
 const float kGameTick = 0.1f, kPortTickRate = 30.0f;
+//GE_NET_WII=1 (a test): this console's net code as a Wii's, none of the port's changes to the tick,
+//the command time, the commands' rate or the blend (the netlab's stand-in for a console)
+bool WiiLike() { static const bool on = std::getenv("GE_NET_WII") != nullptr; return on; }
 const float kSpreadsMore = 3.0f; //how many of the spread the blend time has over the gap
 const float kUpdateEase = 0.1f, kUpdateLongest = 0.5f; //how much of a gap goes into the measured one, gaps over this are a pause
 float g_update_gap = 0; //seconds between the host's updates as measured, 0 before any (the game's thread only)
@@ -240,7 +244,7 @@ float NetTick()
 
 void UpdateTick()
 {
-	const float tick = network_game() ? NetTick() : kGameTick;
+	const float tick = network_game() && !WiiLike() ? NetTick() : kGameTick;
 	static float said = 0;
 	if (ldf(kNetTick) != tick) stf(kNetTick, tick);
 	if (tick != said && std::getenv("GE_TRACE")) rt_log("goldeneye: online: the tick is %.1f a second", 1.0f / tick);
@@ -535,6 +539,41 @@ void PlayerRead(PPCContext& c)
 	const uint32_t ctrl = c.r[3], stream = c.r[4];
 	orig_player_read(c);
 	if (c.r[3] && ld32(kNetHost) == 0) NoteUpdate();
+	static const bool gaps = std::getenv("GE_NET_GAPS") != nullptr; //a test: each player's own gap between the host's updates
+	if (gaps && c.r[3] && ld32(kNetHost) == 0)
+	{
+		struct Gap { std::chrono::steady_clock::time_point last; double sum = 0, most = 0; uint32_t n = 0, frame = ~0u; };
+		static std::map<uint32_t, Gap> each;
+		static uint32_t said = 0;
+		const auto t = std::chrono::steady_clock::now();
+		Gap& g = each[ctrl];
+		const uint32_t frame = ld32(kFrameCount);
+		if (g.frame != frame)
+		{
+			if (g.frame != ~0u)
+			{
+				const double gap = std::chrono::duration<double>(t - g.last).count();
+				if (gap < 1.0) { g.sum += gap; g.most = std::max(g.most, gap); ++g.n; }
+			}
+			g.last = t;
+			g.frame = frame;
+		}
+		if (frame - said >= 600)
+		{
+			said = frame;
+			std::string line;
+			char one[96];
+			for (auto& [k, v] : each)
+			{
+				if (!v.n) continue;
+				std::snprintf(one, sizeof one, " %08X %.0f ms (most %.0f, %u)", k, 1000 * v.sum / v.n, 1000 * v.most, v.n);
+				line += one;
+				v.sum = v.most = 0;
+				v.n = 0;
+			}
+			rt_log("goldeneye: online: each player's updates:%s; all measured %.0f ms", line.c_str(), 1000 * g_update_gap);
+		}
+	}
 	if (!modded_lobby()) return;
 	const uint32_t ms = net_read_number(c, stream, kPingNone, kPingNone);
 	bunnyhop_read(c, stream);
@@ -725,7 +764,7 @@ float CommandRate()
 
 bool SpreadOn()
 {
-	return g_spreadHooked && CommandRate() > 0 && network_game() && !modded_lobby() && ld32(kNetHost) == 0 && owned_on();
+	return !WiiLike() && g_spreadHooked && CommandRate() > 0 && network_game() && !modded_lobby() && ld32(kNetHost) == 0 && owned_on();
 }
 
 //(the command, its own time in ms, the frame's first)
@@ -841,7 +880,7 @@ void SetCommandTime(PPCContext& c)
 	if (first) //a console's players all get the same time in a frame
 	{
 		frame = now;
-		static const bool cut = std::getenv("GE_NO_COMMAND_TIME") != nullptr; //the game's own, to compare
+		static const bool cut = std::getenv("GE_NO_COMMAND_TIME") != nullptr || WiiLike(); //the game's own, to compare
 		double ms = c.f[1] * 1000.0;
 		if (!(ms >= 0)) ms = 0;
 		if (cut) left = 0;
@@ -926,7 +965,7 @@ void SetBlendTime(PPCContext& c)
 {
 	static bool said = false;
 	const double asked = c.f[1];
-	if (asked > 0) c.f[1] = asked + g_blend_more;
+	if (asked > 0 && !WiiLike()) c.f[1] = asked + g_blend_more;
 	if (!said && std::getenv("GE_TRACE"))
 		rt_log("goldeneye: online: the others are drawn to each update over %.3f s (the game's %.3f)", c.f[1], asked);
 	said = true;
@@ -939,7 +978,7 @@ void SetBlendTime(PPCContext& c)
 void BlendShare(PPCContext& c)
 {
 	const uint32_t data = c.r[3];
-	if (g_update_gap > 0 && network_game() && ld32(kNetHost) == 0 && std::find(std::begin(g_blends), std::end(g_blends), data) != std::end(g_blends))
+	if (!WiiLike() && g_update_gap > 0 && network_game() && ld32(kNetHost) == 0 && std::find(std::begin(g_blends), std::end(g_blends), data) != std::end(g_blends))
 	{
 		const float blend = g_update_gap + kSpreadsMore * g_update_spread + g_blend_more; //uneven updates: room for a late one
 		if (ldf(data + kBlendTime) != blend) stf(data + kBlendTime, blend);
