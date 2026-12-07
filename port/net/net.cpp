@@ -206,9 +206,10 @@ uint32_t net_text(uint32_t hash)
 //at most once a frame), and a joined console blends the others to each update over the same
 //word (bd_interp_set_time's two calls in fn_801B8B10, a network player is made). the game's 0.1,
 //ten a second
-//- in a modded game every console is the port: 120 a second
+//- in a modded game every console is the port: 30 a second (120 was more than the line and the
+//  host's frame could keep up with)
 //- over Nintendo WFC the server's live patch's, when it sets one, else the game's ten: the Wiis
-//  there are hosts too, and a port host sending them 120 a second makes them lag hard
+//  there are hosts too, and a port host sending them 120 a second made them lag hard
 //the host can't send more often than it draws, so it's the most frames a second this console
 //runs at, when that's less (else its timer falls behind and sends every frame anyway)
 //a joined console doesn't go by its own word: it blends over how far apart the host's updates
@@ -217,7 +218,7 @@ uint32_t net_text(uint32_t hash)
 namespace
 {
 
-const float kGameTick = 0.1f, kPortTickRate = 120.0f;
+const float kGameTick = 0.1f, kPortTickRate = 30.0f;
 const float kSpreadsMore = 3.0f; //how many of the spread the blend time has over the gap
 const float kUpdateEase = 0.1f, kUpdateLongest = 0.5f; //how much of a gap goes into the measured one, gaps over this are a pause
 float g_update_gap = 0; //seconds between the host's updates as measured, 0 before any (the game's thread only)

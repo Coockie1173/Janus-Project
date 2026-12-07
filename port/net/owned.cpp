@@ -11,7 +11,9 @@
 //  (ge_command_fill: the input object's +0x38 is the controller). ge_command_read reads them. the
 //  patch keeps them in the command itself (made 0x58 long), here a map by the command does
 //- the host: before ge_input_copy (from fn_80129AB0) the player is put there, unless it's dead
-//  (+0x704 is 5) or it's 4 m or more off, a place from before a respawn
+//  (+0x704 is 5) or it's 4 m or more off, a place from before a respawn. bunnyhopping, a player can
+//  be further than that from the host's word in one tick, and the 4 m only holds for kRespawnWindow
+//  after the player was last dead or first seen (the respawn it's there for), else it's always taken
 //- a joined console: its player on screen is drawn towards the host's hidden copy every frame
 //  (ge_player_blend 8012AD60, r3 the drawn controller, r4 +0x4C less 0x4E8 the copy). while both
 //  are alive and within 4 m its own place, rotation and movement state are kept (the copy's +0xC74
@@ -47,6 +49,7 @@
 #include "ge.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
@@ -76,6 +79,7 @@ const size_t kPosesKept{ 4096 };
 const float kSprintMost{ 4.0f }, kSprintStep{ 1.0f / 256.0f }, kFallMost{ 64.0f }, kFallStep{ 1.0f / 64.0f };
 const int kFallFresh{ 30 };
 const float kWait{ 1.0f }; //seconds the host's word on the weapon or the state waits
+const float kRespawnWindow{ 2.0f }; //seconds after a death the 4 m holds with bunnyhopping on
 //how a player moves (+0x704, Ghidra's PlayerStates): standing, moving, sprinting, landing, climbing or
 //vaulting, a melee, sliding. a console that owns its player decides these itself: the host's copy runs
 //each a round trip later (at 500 ms a climb there still goes on after ours ended) and its state put
@@ -128,6 +132,21 @@ int Version() { return modded_lobby() ? 3 : g_version.load(); }
 bool On() { return Version() > 0 && network_game(); }
 bool Two() { return Version() >= 2 && network_game(); }
 bool Hosting() { return ld32(kNetServer) != 0; }
+
+//a player's last death, or when it showed up again after not being seen: the 4 m's window starts there
+struct Seen { double dead{ 0 }, seen{ -1e9 }; };
+std::unordered_map<uint32_t, Seen> g_seen;
+
+//how far a console's place and the host's word may be apart for the console's to be taken, called
+//every frame the player is looked at
+float SnapDistance(uint32_t ctrl, bool dead)
+{
+	const double now{ std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() };
+	Seen& s{ g_seen[ctrl] };
+	if (dead || now - s.seen > kRespawnWindow) s.dead = now;
+	s.seen = now;
+	return bunnyhop_now() && now - s.dead > kRespawnWindow ? INFINITY : kSnap;
+}
 
 float Apart(uint32_t a, const float b[3])
 {
@@ -299,11 +318,15 @@ void Blend(PPCContext& c)
 	const bool predict{ network_game() && !Hosting() && own && guest_ptr(me) && guest_ptr(its)
 		&& ld32(drawn + kCtrlState) != kStateDead && ld32(copy + kCtrlState) != kStateDead };
 	bool keep{ predict && On() };
-	if (keep)
+	if (own && network_game() && !Hosting())
 	{
-		float there[3];
-		for (int k = 0; k < 3; ++k) there[k] = ldf(its + kEntityPlace + k * 4);
-		keep = Apart(me, there) < kSnap;
+		const float most{ SnapDistance(drawn, !predict) };
+		if (keep)
+		{
+			float there[3];
+			for (int k = 0; k < 3; ++k) there[k] = ldf(its + kEntityPlace + k * 4);
+			keep = Apart(me, there) < most;
+		}
 	}
 	if (!predict || (On() && !keep))
 	{
@@ -612,6 +635,7 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 	const Pose p{ it->second };
 	g_poses.erase(it);
 	const uint32_t entity{ ld32(ctrl + kCtrlEntity) };
+	const float most{ SnapDistance(ctrl, !guest_ptr(entity) || ld32(ctrl + kCtrlState) == kStateDead) };
 	if (!guest_ptr(entity) || ld32(ctrl + kCtrlState) == kStateDead) return;
 	if (Version() >= 2 && p.landed)
 	{
@@ -632,11 +656,11 @@ void owned_input(PPCContext& c, uint32_t ctrl, uint32_t cmd)
 		static uint32_t said{ 0 };
 		if (ld32(kFrameCount) - said > 600)
 		{
-			rt_log("goldeneye: owned: %08X's console has it %.3f m from the host's (%s), sprint left %.3f here, %.3f there", ctrl, apart, apart < kSnap ? "taken" : "stale, left", ldf(ctrl + kCtrlSprintLeft), p.sprint);
+			rt_log("goldeneye: owned: %08X's console has it %.3f m from the host's (%s), sprint left %.3f here, %.3f there", ctrl, apart, apart < most ? "taken" : "stale, left", ldf(ctrl + kCtrlSprintLeft), p.sprint);
 			said = ld32(kFrameCount);
 		}
 	}
-	if (!(apart < kSnap)) return;
+	if (!(apart < most)) return;
 	for (int k = 0; k < 3; ++k) stf(entity + kEntityPlace + k * 4, p.place[k]);
 	stf(entity + kEntityYaw, p.yaw);
 	st8(entity + kEntityMatrixOk, 0);
