@@ -30,7 +30,8 @@
 //  and 1) stands when one of the attacker's shots of that time passed within reach of where the hurt
 //  one was at some moment of it (a body from its feet to kBodyTop, kReach plus a little a metre for
 //  the spread). none: refused. no shot or no places kept: taken, nothing to go by
-//GE_NET_TRADES=1 leaves the game's rule (nothing held either), GE_NET_LAGCHECK=0 takes every hit, GE_DEV_SHOTOFF=radians turns the
+//kill trades are on (the game's rule, asked back: both die, nothing held), GE_NET_TRADES=0 refuses the dead's
+//shots and holds a killing hit for the other's earlier one as above, GE_NET_LAGCHECK=0 takes every hit, GE_DEV_SHOTOFF=radians turns the
 //shots kept (a test: every hit refused, dev builds only), GE_TRACEHITS=1 logs each
 //damage message the host takes and how near its best shot passed
 #include "ge.h"
@@ -68,7 +69,7 @@ const double kMargin{ 0.03 }, kMostHeld{ 0.25 }; //seconds a killing hit waits m
 const float kKillish{ 1.25f }; //a hit this much bigger would kill: held
 
 PPCFunc orig_damage_message{ nullptr }, player_by_id{ nullptr }, orig_hit{ nullptr }, orig_shot_message{ nullptr }, player_damage{ nullptr };
-bool g_trace{ false }, g_trades{ false }, g_check{ true };
+bool g_trace{ false }, g_trades{ true }, g_check{ true };
 
 struct Place { double t; float p[3]; };
 struct Shot { double t; float from[3], dir[3]; };
@@ -334,7 +335,8 @@ bool hits_poke(uint32_t at)
 void install_hits()
 {
 	g_trace = std::getenv("GE_TRACEHITS") != nullptr;
-	g_trades = std::getenv("GE_NET_TRADES") != nullptr;
+	const char* trades{ std::getenv("GE_NET_TRADES") };
+	g_trades = !trades || std::atoi(trades) != 0;
 	player_by_id = ppc_lookup(kPlayerById);
 	player_damage = ppc_lookup(kPlayerDamage);
 	const char* check{ std::getenv("GE_NET_LAGCHECK") };

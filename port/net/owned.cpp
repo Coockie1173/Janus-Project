@@ -37,9 +37,10 @@
 //  ammo (the host's spare and clip going up together) is added to our spare
 //- the blend also puts the copy's whole state on ours when they've drifted apart
 //  (ge_player_state_apply 801250C0: the player state, crouch, sprinting, a fall, the gun's
-//  animation): for our own player it waits until it's been asked for kWait running, unless the
-//  inventories differ (a spawn). owning its player, while ours and the copy's are both how it moves
-//  (kMoveStates) it isn't put on at all
+//  animation): owning its player it's never put on ours, a console's arms and body play what it
+//  does itself (the copy plays each a round trip late: put on mid-climb, mid-ladder or mid-change it
+//  held the player there for 1-2 s), unless the inventories differ (a spawn, the host's at once).
+//  without the patch it waits until it's been asked for kWait running
 //- the state isn't put on a player without a body: ge_player_state_apply takes the body's two parts
 //  (01020017 the body, 01020016 cp_bondfp, from the entity's +0x14C list) and gives cp_bondfp to the
 //  animation lookup (fn_80168C50 > fn_803062D0) without a check for 0. a player made with no skin
@@ -80,11 +81,6 @@ const float kSprintMost{ 4.0f }, kSprintStep{ 1.0f / 256.0f }, kFallMost{ 64.0f 
 const int kFallFresh{ 30 };
 const float kWait{ 1.0f }; //seconds the host's word on the weapon or the state waits
 const float kRespawnWindow{ 2.0f }; //seconds after a death the 4 m holds with bunnyhopping on
-//how a player moves (+0x704, Ghidra's PlayerStates): standing, moving, sprinting, landing, climbing or
-//vaulting, a melee, sliding. a console that owns its player decides these itself: the host's copy runs
-//each a round trip later (at 500 ms a climb there still goes on after ours ended) and its state put
-//on ours mid-climb or mid-sprint held it in the air or slowed it down
-const uint32_t kMoveStates[]{ 1, 2, 3, 4, 8, 9, 0x24 };
 const uint32_t kCtrlFrameTime{ 0x578 }, kItemCount{ 0xC48 }, kItems{ 0xC4C }, kItemSize{ 0x10 }, kItemHas{ 0x4 }, kItemFlags{ 0xC };
 const uint16_t kItemMode{ 7 }; //the flags' low bits, the rest the attachments (ge_give_weapon 8014B460)
 const uint32_t kInHand{ 0xC96 }, kChangingTo{ 0xC97 };
@@ -448,7 +444,7 @@ void Blend(PPCContext& c)
 	TraceHand(c, drawn, copy);
 }
 
-//(controller, the state of another) in our own player's blend: the host's state waits kWait
+//(controller, the state of another) in our own player's blend: owning it, never the host's
 //(entity, file) the entity has a body part made from that file
 bool HasPart(uint32_t entity, uint32_t file)
 {
@@ -474,9 +470,8 @@ void StateApply(PPCContext& c)
 		orig_state_apply(c);
 		return;
 	}
-	const auto moving{ [](uint32_t state) { return std::find(std::begin(kMoveStates), std::end(kMoveStates), state) != std::end(kMoveStates); } };
-	if (On() && g_ownKit && moving(g_ownState) && moving(g_hostState)) return; //ours, however long they differ
 	g_stateAsked = true;
+	if (On() && g_ownKit) return; //ours, however long they differ
 	g_stateWait += g_blendTime;
 	if (g_stateWait < kWait && g_ownKit) return; //not the inventory: a spawn, the host's at once
 	if (g_trace) rt_log("goldeneye: owned: the host's state after %.2f s apart (ours %u, the host's %u)", g_stateWait, g_ownState, g_hostState);
