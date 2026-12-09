@@ -220,6 +220,7 @@ void BuildSettings()
 	AddToggle(kGameplay, "auto_start", "Auto Start Mission", "On: a loaded mission starts by itself, without Continue being pressed.", auto_start, set_auto_start);
 	AddToggle(kGameplay, "autosave", "Save At Checkpoints", "On: reaching a checkpoint saves the game, as Save and Quit does. After a crash Continue Game starts there.", autosave, set_autosave);
 	AddToggle(kGameplay, "no_tutorials", "Disable Tutorials", "On: the pop-up boxes that explain the controls are never shown, in any mission, training included.", no_tutorials, set_no_tutorials);
+	AddToggle(kGameplay, "third_person", "Third Person", "On: the game's own third person view, a debug switch left in. Not online.", third_person, set_third_person);
 	AddToggle(kVisuals, "no_colour_filter", "Disable Colour Filter", "On: the tint most levels lay over the picture (Dam's grey-blue, Facility's blue-green...) isn't drawn.", no_colour_filter, set_no_colour_filter);
 	AddToggle(kVisuals, "no_bloom", "Disable Bloom", "On: the glow round lamps, screens and bright lights isn't drawn.", no_bloom, set_no_bloom);
 	AddChoice(kVisuals, "depth_of_field", "Depth of Field", "How levels that blur what's far away (Jungle) draw it. Console is the game's own, blocky round anything near. High Quality blurs at full resolution.",

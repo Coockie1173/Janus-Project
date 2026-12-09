@@ -26,6 +26,7 @@
 //GE_AUTO_START=1 a loaded mission starts without its "Continue" being pressed
 //GE_SKIP_MOVIES=1 movies are skipped
 //GE_NO_TUTORIALS=1 no tutorial boxes
+//GE_THIRD_PERSON=1 the game's own third person view
 //GE_ONLINE_UNLOCKS=0 the loadouts' items and the game modes open at their levels
 //GE_NO_COLOUR_FILTER=1 a level's colour filter over the picture isn't drawn
 //GE_NO_BLOOM=1 no bloom, GE_DOF=0 no depth of field (1 the game's, 2 high quality), GE_INVERT_FLASH=1 a flash grenade freezes the picture instead of whiting it out, GE_GRAIN=0.5 half the film grain (port/gameplay/screen.cpp)
@@ -128,6 +129,7 @@ void install() {
     install_cutscenes();
     install_qte();
     install_tweaks();
+    install_third_person();
     install_crosshair();
     install_movies();
     install_files();

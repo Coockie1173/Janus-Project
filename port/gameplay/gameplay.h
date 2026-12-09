@@ -107,6 +107,12 @@ void set_no_tutorials(bool on);
 bool online_unlocks(); //a loadout's items and the game modes are open at any level, but for the Proximity Mine
 void set_online_unlocks(bool on);
 
+//thirdperson.cpp
+void install_third_person();
+void third_person_apply(PPCContext& c, uint32_t controller); //after the local controller's update
+bool third_person(); //the game's own third person view, a debug switch
+void set_third_person(bool on);
+
 //tank.cpp
 void install_tank();
 bool is_tank(uint32_t ctrl); //the controller is the Tank mission's

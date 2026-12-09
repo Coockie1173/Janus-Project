@@ -370,7 +370,7 @@ void build_pages() {
 
     //Enhancements is a page of pages
     const struct { int page; const char* title; const char* about; } kEnhancementPages[] = {
-        {kGameplay, "Gameplay", "Skipping cutscenes and movies, quick time events, checkpoints, tutorials, the level timer."},
+        {kGameplay, "Gameplay", "Skipping cutscenes and movies, quick time events, checkpoints, tutorials, the level timer, third person."},
         {kVisuals, "Visuals", "The colour filter, the bloom, flash grenades, the crosshair and the film grain."},
         {kAudio, "Audio", "How sounds behind walls and on other floors are heard in multiplayer, and audio mods in place of the game's music and sounds."},
         {kUnlocks, "Unlocks", "Missions, difficulties, online items and the unused extras menu."},

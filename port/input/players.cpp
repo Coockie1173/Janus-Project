@@ -230,6 +230,7 @@ void controller_update(PPCContext& c) {
         teleport_apply(c, ctrl);
         cheats_apply(c, ctrl);
         stamina_apply(ctrl);
+        third_person_apply(c, ctrl);
     } else if (network_game() && guest_ptr(player) && !is_tank(ctrl)) { //online everyone hops
         bunnyhop_apply(ctrl);
         teleport_apply(c, ctrl);
