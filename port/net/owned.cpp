@@ -40,7 +40,9 @@
 //  animation): owning its player it's never put on ours, a console's arms and body play what it
 //  does itself (the copy plays each a round trip late: put on mid-climb, mid-ladder or mid-change it
 //  held the player there for 1-2 s), unless the inventories differ (a spawn, the host's at once).
-//  without the patch it waits until it's been asked for kWait running
+//  without the patch it waits until it's been asked for kWait running. the blend also copies the
+//  copy's +0x6E4 over ours, the stage a climb, vault, ladder or slide is at (the animation's events
+//  move it on, the state waits for it): with our state it stays ours
 //- the state isn't put on a player without a body: ge_player_state_apply takes the body's two parts
 //  (01020017 the body, 01020016 cp_bondfp, from the entity's +0x14C list) and gives cp_bondfp to the
 //  animation lookup (fn_80168C50 > fn_803062D0) without a check for 0. a player made with no skin
@@ -68,7 +70,7 @@ const uint32_t kCmdYawMin{ 0x806EFF20 }, kCmdYawMax{ 0x806EFF24 }, kCmdStep{ 0x8
 const uint32_t kNetServer{ 0x805D5470 }; //set while hosting
 const uint32_t kWriteBit{ 0x80126020 }, kWriteFloat{ 0x801260D0 }; //(stream, bool) and (stream, f1 value, f2 least, f3 most, f4 step)
 const uint32_t kReadBit{ 0x80126300 }, kReadFloat{ 0x80126400 }; //(stream, where to) and (stream, where to, f1..f3)
-const uint32_t kInputCtrl{ 0x38 }, kCtrlEntity{ 0x4 }, kCtrlState{ 0x704 }, kStateDead{ 5 }, kCtrlPitch{ 0xC64 };
+const uint32_t kInputCtrl{ 0x38 }, kCtrlEntity{ 0x4 }, kCtrlState{ 0x704 }, kCtrlStage{ 0x6E4 }, kStateDead{ 5 }, kCtrlPitch{ 0xC64 };
 const uint32_t kEntityPlace{ 0xF8 }, kEntityRot{ 0xD8 }, kEntityYaw{ 0xDC }, kEntityMatrixOk{ 0x8E }, kEntityView{ 0x16C }, kViewPitch{ 0x768 };
 const uint32_t kEntityParts{ 0x14C }, kPartNext{ 0x4 }, kPartModel{ 0x1C }, kModelFile{ 0x20 };
 const uint32_t kBodyFile{ 0x01020017 }, kArmsFile{ 0x01020016 };
@@ -409,6 +411,7 @@ void Blend(PPCContext& c)
 	g_hostState = ld32(copy + kCtrlState);
 	g_ownBlend = drawn;
 	g_stateAsked = false;
+	const uint32_t ownStage{ ld32(drawn + kCtrlStage) };
 	orig_blend(c);
 	g_ownBlend = 0;
 	if (!g_stateAsked) g_stateWait = 0;
@@ -429,6 +432,14 @@ void Blend(PPCContext& c)
 		for (uint32_t i = 0; i < 3; ++i) st32(drawn + kLive2 + i * 4, own1C0[i]);
 		for (size_t i = 0; i < std::size(kLook); ++i) st32(drawn + kLook[i], ownLook[i]);
 		if (guest_ptr(body)) st16(body + kBodyFlags, bodyFlags);
+		//the stage of a climb, vault, ladder or slide (+0x6E4, the animation's events move it on, the
+		//state's update waits for it) goes with the state: the copy's, a round trip late, held ours there
+		if (ownKit)
+		{
+			if (g_trace && ownStage != ld32(drawn + kCtrlStage))
+				rt_log("goldeneye: owned: frame %u the host's stage %u kept off ours %u (state %u, the host's %u)", ld32(kFrameCount), ld32(drawn + kCtrlStage), ownStage, g_ownState, g_hostState);
+			st32(drawn + kCtrlStage, ownStage);
+		}
 	}
 	//the inventory the host had us take must still be the one our numbers are into
 	const uint32_t inHand{ ItemAt(drawn, (int8_t)gunBytes[4]) };
