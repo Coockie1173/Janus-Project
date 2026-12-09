@@ -27,6 +27,8 @@ namespace ge {
 //  with li r8, 0x31E in its cave: WANIM's mask of the states a joined console keeps)
 //- so is the welcome message (a GameText hash that becomes a bare "%s" for the server's popup)
 //- and Mr. White's Estate in Conflict (estate.cpp)
+//- and online characters (character.cpp, charsel/build.py): the Character row it writes into the
+//  online menu's rows is data and made, its code is known by its cave's first word and its hooks
 //- a write of the word the code already has changes nothing (a patch's undoing of an older one)
 //- the rest (unknown code, the heap, anywhere else) is left out and logged
 //GE_PATCH_GAME_VERSION=hex takes patches of that game version (the local server's TEST ones),
@@ -52,6 +54,11 @@ const Range kDolData[]{ { 0x80006740, 0x80006800 }, { 0x8053AC80, 0x806F3878 } }
 const uint32_t kOwnedMark = 0x801C50F8, kOwnedMarkWord = 0x38600058, kOwnedMarkWord2 = 0x38600068;
 const uint32_t kOwnedStatesWord = 0x3900031E; //li r8, 0x31E: the third version's (owned/build.py WANIM)
 const Range kOwnedCaves[]{ { 0x801BD470, 0x801BE554 }, { 0x80492340, 0x80494AA8 } }; //the network-debug renderer, then (from v2.2) an unused log family
+//online characters: 'CHR1' first in its cave (the network-debug renderer, as client-owned players'
+//first versions had it), and a branch into the cave at each of its hooks
+const Range kCharacterCave{ 0x801BD470, 0x801BE554 };
+const uint32_t kCharacterMagic = 0x43485231, kCharacterRendererCall = 0x801BCBA8, kNop = 0x60000000;
+const uint32_t kCharacterHooks[]{ 0x8022DAE0, 0x8022D000, 0x801E4880, 0x801E4790, 0x801DF390, 0x801DF400, 0x80126F94, 0x80127AA8, 0x8000E2E0, 0x8012FA0C };
 const uint32_t kOwnedHooks[]{ 0x801C50F8, 0x801C5150, 0x801BCBA8, 0x801D17B4, 0x801D1C34, 0x801D1FD8, 0x80129AC4, 0x8012AE20, 0x8012AEA8, 0x8012AEB8, 0x8012B9F8, 0x801215D8, 0x8012B004, 0x8012B720 };
 
 //the welcome message: a cave in the .init's zeros at 80006000 and a branch to it from
@@ -82,6 +89,21 @@ bool InAny(uint32_t at, const Range (&rs)[N])
 	for (const Range& r : rs)
 		if (In(at, r)) return true;
 	return false;
+}
+
+//a branch (b or bl) at the address into the range
+bool BranchInto(uint32_t at, uint32_t word, const Range& r)
+{
+	if ((word >> 26) != 18 || (word & 2)) return false;
+	int32_t d = (int32_t)(word & 0x3FFFFFC);
+	if (d & 0x2000000) d -= 0x4000000;
+	return In(at + (uint32_t)d, r);
+}
+
+bool CharacterCode(uint32_t at)
+{
+	if (In(at, kCharacterCave) || at == kCharacterRendererCall) return true;
+	return std::find(std::begin(kCharacterHooks), std::end(kCharacterHooks), at) != std::end(kCharacterHooks);
 }
 
 bool OwnedCode(uint32_t at)
@@ -125,6 +147,7 @@ void ApplyPatch(PPCContext& c)
 	{
 		rt_log("goldeneye: the server's live patch is for game version %08X, not %08X: left out (as a console does)", game, expected);
 		owned_from_patch(0);
+		character_from_patch(false);
 		estate_from_patch({});
 		g_welcome = false;
 		g_patch_tick = 0;
@@ -151,6 +174,17 @@ void ApplyPatch(PPCContext& c)
 		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
 	}
 	const bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
+	//online characters: its first word and every hook
+	bool characters = false;
+	uint32_t characterHooks = 0;
+	for (uint32_t i = 0; i < pokes; ++i)
+	{
+		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		if (at == kCharacterCave.from && word == kCharacterMagic) characters = true;
+		for (size_t h = 0; h < std::size(kCharacterHooks); ++h)
+			if (at == kCharacterHooks[h] && BranchInto(at, word, kCharacterCave)) characterHooks |= 1u << h;
+	}
+	characters = characters && characterHooks == (1u << std::size(kCharacterHooks)) - 1;
 	std::vector<std::pair<uint32_t, uint32_t>> all;
 	for (uint32_t i = 0; i < pokes; ++i) all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
 	estate_from_patch(all);
@@ -168,6 +202,7 @@ void ApplyPatch(PPCContext& c)
 		if (at & 3) { ++elsewhere; what = "left out (not aligned)"; }
 		else if (InAny(at, kDolData)) { st32(at, word); ++made; what = "made"; }
 		else if (hits_poke(at)) { ++ours; ++shots; what = "who shot first, done here (always)"; }
+		else if (characters && CharacterCode(at)) { ++ours; what = "online characters, done here"; }
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
 		else if (welcome && at == kWelcomeHook) { ++ours; what = "welcome message, done here"; }
 		else if (welcome && at >= kWelcomeCave && at < kWelcomeCaveEnd) { st32(at, word); ++ours; what = "welcome message's cave, made"; }
@@ -188,10 +223,11 @@ void ApplyPatch(PPCContext& c)
 	}
 	if (made) st8(kMapNames + kMapNamesBuilt, 0);
 	owned_from_patch(owned);
+	character_from_patch(characters);
 	if (welcome != g_welcome) rt_log("goldeneye: the server's welcome message %s (the live patch)", welcome ? "on" : "off");
 	g_welcome = welcome;
-	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s, %u into code and %u elsewhere left out",
-		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", code, elsewhere);
+	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s%s, %u into code and %u elsewhere left out",
+		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", characters ? " (online characters)" : "", code, elsewhere);
 }
 
 } //namespace
@@ -525,7 +561,11 @@ void PlayerWrite(PPCContext& c)
 	const uint32_t ctrl = c.r[3], stream = c.r[4];
 	hits_player_written(ctrl);
 	orig_player_write(c);
-	if (!modded_lobby()) return;
+	if (!modded_lobby())
+	{
+		if (character_patch()) character_write(c, ctrl, stream); //the server's live patch's, alone
+		return;
+	}
 	const uint32_t ms = HostPingOf(ctrl);
 	if (ms != kPingNone) KeepPing(ctrl, ms); //the host's own scoreboard reads them here too
 	net_write_number(c, stream, ms, kPingNone);
@@ -574,7 +614,11 @@ void PlayerRead(PPCContext& c)
 			rt_log("goldeneye: online: each player's updates:%s; all measured %.0f ms", line.c_str(), 1000 * g_update_gap);
 		}
 	}
-	if (!modded_lobby()) return;
+	if (!modded_lobby())
+	{
+		if (character_patch()) character_read(c, ctrl, stream);
+		return;
+	}
 	const uint32_t ms = net_read_number(c, stream, kPingNone, kPingNone);
 	bunnyhop_read(c, stream);
 	character_read(c, ctrl, stream);

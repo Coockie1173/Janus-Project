@@ -180,6 +180,7 @@ const uint32_t kKindSlider = 0x00050000, kKindChoice = 0x00030000, kKindClassic 
 const uint32_t kLabelRoom = 48; //characters a slider's label has room for
 const uint32_t kOnlineMenuPage = 0x7D000026;
 const uint32_t kTextPromoCodes = 0x430012B6; //its item that Character takes the place of
+//(or the server's live patch's Character row there, a choice of kCharacterSetting: net/character.cpp)
 const uint32_t kTextCharacter = 0x4300F0C1, kTextAboutCharacterItem = 0x4300F0C2, kTextAboutCharacter = 0x4300F0C3;
 const uint32_t kListClass = 0x7D030000; //a page that's a plain list (Multiplayer's)
 const uint32_t kKindSlot = 0x00A30000, kKindFoot = 0x00AA0000;
@@ -742,7 +743,7 @@ uint32_t OnlineMenuRows(const PPCContext& c, uint32_t game, uint32_t count)
 	}
 	uint32_t item = count;
 	for (uint32_t i = first; i < foot; ++i)
-		if (ld32(game + i * kRowSize) == kTextPromoCodes) item = i;
+		if (ld32(game + i * kRowSize) == kTextPromoCodes || ld32(game + i * kRowSize + kRowHash) == kCharacterSetting) item = i;
 	if (!first || !foot || item == count || foot + 1 + (item - first) >= count) return 0;
 	const uint32_t rows = Alloc(c, count * kRowSize);
 	if (!rows) return 0;

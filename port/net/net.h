@@ -60,4 +60,6 @@ void character_menu_update(const PPCContext& c, uint32_t menu); //the menu's upd
 uint32_t online_character(); //the pick, 0 for the map's
 uint32_t online_player_controller(uint32_t not_this); //a network game's player that isn't that one (made this level), 0 for none
 void set_online_character(uint32_t hash);
+void character_from_patch(bool on); //net.cpp: the server's live patch has online characters (charsel/build.py), for vanilla WFC
+bool character_patch(); //it has, and this isn't a modded game: the picks go as the Wiis send them
 } //namespace ge

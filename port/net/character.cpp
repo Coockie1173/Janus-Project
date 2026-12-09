@@ -34,6 +34,11 @@
 //updates (class 4, fn_801D42C0 > fn_801C4EF0), skin 0 from fn_800B4B90: guest read at 0. no skin goes
 //the way a body that can't be made does, 0
 //
+//over Nintendo WFC the same, when the server's live patch has it (charsel/build.py: the Wiis' own
+//code for it, with a Character row on the online menu in place of Promotional Codes, of setting
+//7D01F010 as ours): then the picks are split screen's roster's alone, as a Wii has no others, and go
+//as they do in a modded game, so a Wii and the port play together
+//
 //GE_ONLINE_CHARACTER=hash picks one (0 the map's), GE_TRACE=1 logs what's sent and given
 #include "ge.h"
 #include "ui/settings/menu.h"
@@ -84,7 +89,9 @@ const uint32_t kWidgetsScene = 0x100, kSceneRoot = 0x14C, kNodeFind = 0x8031D7B0
 const uint32_t kHashMost = 0xFFFFFFFF, kIdMost = 0xFF, kMostPicks = 16;
 const uint32_t kCharacterMask = 0xFFFF0000, kCharacterKind = 0x4D000000, kFirstCharacter = 0x100;
 
+const uint32_t kTextDefault = 0x430001ED; //"DEFAULT", the game's, what the Wiis show for the map's
 std::atomic<uint32_t> g_mine{ 0 };
+std::atomic<bool> g_patch{ false }; //the server's live patch has online characters
 std::array<uint32_t, 256> g_picked{}; //the host's: what each player id said it is
 struct Pick { uint8_t id; uint32_t hash; };
 std::vector<Pick> g_picks; //this console's for the match: the host's from g_picked, a joined one's as the host sent them
@@ -109,8 +116,11 @@ uint32_t GameRosterCount()
 	return guest_ptr(ld32(kRoster)) && count < 1024 ? count : 0;
 }
 
-//split screen's, then the installed pack's custom characters (mods/characters.cpp)
-uint32_t RosterCount() { return GameRosterCount() + (uint32_t)custom_character_count(); }
+//a modded game or the server's live patch's: the picks go to the others
+bool Online() { return modded_lobby() || g_patch; }
+
+//split screen's, then the installed pack's custom characters (mods/characters.cpp) in a modded game
+uint32_t RosterCount() { return GameRosterCount() + (modded_lobby() ? (uint32_t)custom_character_count() : 0); }
 
 uint32_t RosterRow(uint32_t i)
 {
@@ -142,6 +152,9 @@ uint32_t SkinRow(uint32_t hash)
 	}
 	return 0;
 }
+
+//this console's pick as the others can have it
+uint32_t Mine() { return RosterIndex(g_mine) >= 0 ? g_mine.load() : 0; }
 
 bool TeamGame(const PPCContext& c)
 {
@@ -176,7 +189,7 @@ void HostPicks()
 {
 	g_picks.clear();
 	const int own = HostId();
-	if (own >= 0) g_picked[own] = g_mine;
+	if (own >= 0) g_picked[own] = Mine();
 	g_any_picked = true;
 	const uint32_t host = ld32(kNetHost);
 	const uint32_t players = ld32(host + kHostPlayers), count = ld32(host + kHostPlayerCount);
@@ -195,16 +208,16 @@ void InfoWrite(PPCContext& c)
 {
 	const uint32_t ref = c.r[4];
 	orig_info_write(c);
-	if (!modded_lobby()) return;
-	net_write_number(c, ld32(ref), g_mine, kHashMost);
-	if (g_trace) rt_log("goldeneye: online character: told the host we're %08X", g_mine.load());
+	if (!Online()) return;
+	net_write_number(c, ld32(ref), Mine(), kHashMost);
+	if (g_trace) rt_log("goldeneye: online character: told the host we're %08X", Mine());
 }
 
 void InfoRead(PPCContext& c)
 {
 	const uint32_t message = c.r[3], ref = c.r[4];
 	orig_info_read(c);
-	if (!modded_lobby()) return;
+	if (!Online()) return;
 	const uint32_t hash = net_read_number(c, ld32(ref), kHashMost, 0);
 	const uint8_t id = ld8(message + kInfoId);
 	g_picked[id] = IsCharacter(hash) ? hash : 0;
@@ -217,7 +230,7 @@ void MatchWrite(PPCContext& c)
 {
 	const uint32_t ref = c.r[4];
 	orig_match_write(c);
-	if (!modded_lobby() || !guest_ptr(ld32(kNetHost))) return;
+	if (!Online() || !guest_ptr(ld32(kNetHost))) return;
 	HostPicks();
 	const uint32_t stream = ld32(ref);
 	net_write_number(c, stream, (uint32_t)g_picks.size(), kMostPicks);
@@ -232,7 +245,7 @@ void MatchRead(PPCContext& c)
 {
 	const uint32_t ref = c.r[4];
 	orig_match_read(c);
-	if (!modded_lobby()) return;
+	if (!Online()) return;
 	const uint32_t stream = ld32(ref);
 	const uint32_t count = net_read_number(c, stream, kMostPicks, 0);
 	std::vector<Pick> picks;
@@ -252,7 +265,7 @@ void MatchRead(PPCContext& c)
 
 bool Applies(const PPCContext& c)
 {
-	return network_game() && modded_lobby() && !TeamGame(c);
+	return network_game() && Online() && !TeamGame(c);
 }
 
 //a player id's skin slot (1 to 8), as the player's maker gets it (fn_801D8AB0), 0 when it has none
@@ -486,16 +499,16 @@ void character_read(PPCContext& c, uint32_t ctrl, uint32_t stream)
 //ge_choice_text for the Character row (gameplay/custom.cpp has the hook): the name's text
 bool character_choice_text(PPCContext& c)
 {
-	if (c.r[4] != kCharacterSetting) return false;
+	if (c.r[4] != kCharacterSetting || !Online()) return false; //the live patch's own row otherwise (a build of its code)
 	const int i = RosterIndex(g_mine);
-	c.r[3] = i < 0 ? kTextMapsCharacter : ld32(RosterRow((uint32_t)i) + kCharacterName);
+	c.r[3] = i >= 0 ? ld32(RosterRow((uint32_t)i) + kCharacterName) : modded_lobby() ? kTextMapsCharacter : kTextDefault;
 	return true;
 }
 
 //ge_choice_step: back and on through the map's and the roster
 bool character_choice_step(PPCContext& c)
 {
-	if (c.r[4] != kCharacterSetting) return false;
+	if (c.r[4] != kCharacterSetting || !Online()) return false; //the live patch's own row otherwise (a build of its code)
 	const int count = (int)RosterCount();
 	int i = RosterIndex(g_mine) + 1; //0 the map's
 	const int step = (int32_t)c.r[5] < 0 ? -1 : 1;
@@ -520,6 +533,12 @@ void character_frame()
 }
 
 uint32_t online_character() { return g_mine; }
+void character_from_patch(bool on)
+{
+	if (on != g_patch) rt_log("goldeneye: online characters %s (the server's live patch)", on ? "on" : "off");
+	g_patch = on;
+}
+bool character_patch() { return g_patch && !modded_lobby(); }
 uint32_t online_player_controller(uint32_t not_this)
 {
 	for (uint32_t ctrl : g_made)
