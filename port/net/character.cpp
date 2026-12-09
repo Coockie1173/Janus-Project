@@ -39,7 +39,12 @@
 //7D01F010 as ours): then the picks are split screen's roster's alone, as a Wii has no others, and go
 //as they do in a modded game, so a Wii and the port play together
 //
-//GE_ONLINE_CHARACTER=hash picks one (0 the map's), GE_TRACE=1 logs what's sent and given
+//a pick the level didn't load (it reached the host after its last message 0x25, or the host after
+//the level loaded) is loaded late: its files asked for as the level's are, the player's body made
+//again with it once they're in (Late). a joined console loads its own pick with the level anyway
+//
+//GE_ONLINE_CHARACTER=hash picks one (0 the map's), GE_TRACE=1 logs what's sent and given,
+//GE_CHARACTER_LATE=1 loads none with the level (a test of the late ones)
 #include "ge.h"
 #include "ui/settings/menu.h"
 #include <algorithm>
@@ -77,6 +82,10 @@ const float kModelPlace[4] = { 0.0f, -0.55f, 8.0f, 8.0f };
 //at the list's +0x184; mode 09000001 when its anims have it, else one of eight idles of 0102001A
 const uint32_t kAnimPart = 0x803029C0, kAnimPartKind = 0x805505A8, kHasMode = 0x803062D0, kPlayMode = 0x80306330;
 const uint32_t kFileLoad = 0x802EC760, kPartFile = 0x802ECD10, kPartFiles = 0x1C;
+//a late pick: (file hash, 1, 0) asks for the file as the level's loader does (fn_8000E000), the file's
+//object back, its +0x18 3 once it's in; (controller) makes its body again from its +0x6E0
+const uint32_t kFileAsk = 0x802EC3B0, kFileState = 0x18, kFileIn = 3, kSkinFiles[] = { 0x4, 0x8 }, kNoFile = 0xFFFFFFFF;
+const uint32_t kBodyMake = 0x80130CC0, kLobby = 0x01080004, kCtrlEntity = 0x4;
 const uint32_t kListMode = 0x184, kModeStart = 0x090000C1, kIdle = 0x09000001, kModeBlend = 0x0900000B;
 const uint32_t kIdleFile = 0x0102001A, kIdles = 0x8057D8A8, kIdleCount = 8, kIdleRow = 8;
 const uint32_t kViewerLayout = 0;
@@ -100,8 +109,10 @@ std::array<uint32_t, kPlayerSkins + 1> g_slot_skin{}; //and so each slot
 bool g_any_picked = false; //g_picked has something
 std::vector<uint32_t> g_made; //the controllers given skins this level
 bool g_trace = false;
+bool g_late_test = false; //GE_CHARACTER_LATE=1: nothing loads with the level, every pick comes late (a test)
+std::vector<uint32_t> g_asked; //the late picks' skins asked for this level
 PPCFunc orig_info_write = nullptr, orig_info_read = nullptr, orig_match_write = nullptr, orig_match_read = nullptr, orig_skin_give = nullptr, orig_body_part = nullptr;
-PPCFunc check_game = nullptr, team_game = nullptr, member_of = nullptr;
+PPCFunc check_game = nullptr, team_game = nullptr, member_of = nullptr, file_ask = nullptr, body_make = nullptr;
 PPCFunc node_find = nullptr, anim_part = nullptr, has_mode = nullptr, play_mode = nullptr, file_load = nullptr, part_file = nullptr;
 PPCFunc viewer_alloc = nullptr, viewer_make = nullptr, scene_add = nullptr, viewer_show = nullptr, viewer_camera = nullptr, list_remove = nullptr;
 uint32_t g_slot_node[2] = {}; //the slots' nodes, and their heights as the layout has them
@@ -285,6 +296,7 @@ void BodyPart(PPCContext& c)
 {
 	if (c.r[4])
 	{
+		if (g_trace && !(c.r[5] & 0xFF) && guest_ptr(c.r[4])) rt_log("goldeneye: online character: %08X's body made as %08X", c.r[3], ld32(c.r[4]));
 		orig_body_part(c);
 		return;
 	}
@@ -386,6 +398,32 @@ int SheetIndex(uint32_t hash)
 	return -1;
 }
 
+//a player who should be the skin but isn't (its pick came after the level loaded): the skin's two
+//files are asked for as the level's are, and once they're in its body is made again with it
+void Late(const PPCContext& c, uint32_t ctrl, uint32_t hash)
+{
+	if (!file_ask || !body_make || !hash || ld32(kLevel) == kLobby || !guest_ptr(ctrl) || !guest_ptr(ld32(ctrl + kCtrlEntity))) return;
+	const uint32_t row = SkinRow(hash);
+	if (!row || ld32(ctrl + kCtrlSkin) == row) return;
+	if (std::find(g_asked.begin(), g_asked.end(), row) == g_asked.end())
+	{
+		g_asked.push_back(row);
+		rt_log("goldeneye: online character: %08X came after the level loaded, its files asked for", hash);
+	}
+	bool in = true;
+	for (uint32_t at : kSkinFiles)
+	{
+		const uint32_t file = ld32(row + at);
+		if (file == kNoFile) continue;
+		const uint32_t object = Call(c, file_ask, file, 1, 0);
+		in = in && guest_ptr(object) && ld8(object + kFileState) == kFileIn;
+	}
+	if (!in) return;
+	st32(ctrl + kCtrlSkin, row);
+	Call(c, body_make, ctrl);
+	rt_log("goldeneye: online character: the player in skin slot %u (%08X) is %08X now", ld32(ctrl + kCtrlSkinSlot), ctrl, hash);
+}
+
 } //namespace
 
 //the menu's update: on the Character page the pick is shown turning, nobody for the map's
@@ -457,13 +495,18 @@ void character_skins(PPCContext& c)
 	g_slot_skin.fill(0);
 	g_ctrl_skin.clear();
 	g_made.clear();
-	if (!Applies(c)) return;
-	if (guest_ptr(ld32(kNetHost))) HostPicks();
+	g_asked.clear();
+	if (!Applies(c) || g_late_test) return;
+	const bool host = guest_ptr(ld32(kNetHost));
+	if (host) HostPicks();
+	//a joined console's own pick too, whether or not the host's last message had it
+	std::vector<Pick> picks = g_picks;
+	if (!host && Mine()) picks.push_back({ kIdMost, Mine() });
 	//the heroes' two first (only Heroes has them, a team gamemode), then the players' from the last
 	std::vector<uint32_t> rows;
 	uint32_t next = 0;
 	const uint32_t order[kLoadedSkins] = { 8, 9, 7, 6, 5, 4, 3, 2, 1, 0 };
-	for (const Pick& p : g_picks)
+	for (const Pick& p : picks)
 	{
 		const uint32_t row = SkinRow(p.hash);
 		if (!row)
@@ -474,7 +517,8 @@ void character_skins(PPCContext& c)
 		if (std::find(rows.begin(), rows.end(), row) != rows.end() || next >= kLoadedSkins) continue;
 		rows.push_back(row);
 		st32(kSkins + order[next++] * 4, row);
-		rt_log("goldeneye: online character: player %u is %08X, loaded with the level", p.id, p.hash);
+		if (p.id == kIdMost) rt_log("goldeneye: online character: ours is %08X, loaded with the level", p.hash);
+		else rt_log("goldeneye: online character: player %u is %08X, loaded with the level", p.id, p.hash);
 	}
 }
 
@@ -494,6 +538,29 @@ void character_read(PPCContext& c, uint32_t ctrl, uint32_t stream)
 	auto had = g_ctrl_skin.find(ctrl);
 	if (g_trace && (had == g_ctrl_skin.end() || had->second != hash)) rt_log("goldeneye: online character: the host says %08X is %08X", ctrl, hash);
 	g_ctrl_skin[ctrl] = hash;
+	//the slot's skin from now on, for a pick that comes late too (character_update)
+	const uint32_t slot = guest_ptr(ctrl) ? ld32(ctrl + kCtrlSkinSlot) : 0;
+	if (hash && slot >= 1 && slot <= kPlayerSkins && !guest_ptr(ld32(kNetHost))) g_slot_skin[slot] = hash;
+}
+
+//after a controller's update in a network game: a player whose skin isn't its pick's (the pick came
+//after the level loaded) gets it late. the host's picks as it has them now, a joined console's the
+//host's word for the slot
+void character_update(PPCContext& c, uint32_t ctrl)
+{
+	if (!guest_ptr(ctrl) || ld32(kLevel) == kLobby) return;
+	const uint32_t slot = ld32(ctrl + kCtrlSkinSlot);
+	if (slot < 1 || slot > kPlayerSkins || !Applies(c)) return;
+	uint32_t hash = 0;
+	if (guest_ptr(ld32(kNetHost)))
+	{
+		static uint32_t picked_in = ~0u;
+		if (picked_in != ld32(kFrameCount)) { picked_in = ld32(kFrameCount); HostPicks(); }
+		for (const Pick& p : g_picks)
+			if (SlotOf(c, p.id) == slot) hash = p.hash;
+	}
+	else hash = g_slot_skin[slot];
+	Late(c, ctrl, hash);
 }
 
 //ge_choice_text for the Character row (gameplay/custom.cpp has the hook): the name's text
@@ -558,6 +625,9 @@ void install_character()
 	check_game = ppc_lookup(kCheck);
 	team_game = ppc_lookup(kTeamGame);
 	member_of = ppc_lookup(kMemberOf);
+	file_ask = ppc_lookup(kFileAsk);
+	body_make = ppc_lookup(kBodyMake);
+	g_late_test = std::getenv("GE_CHARACTER_LATE") != nullptr;
 	node_find = ppc_lookup(kNodeFind);
 	anim_part = ppc_lookup(kAnimPart);
 	has_mode = ppc_lookup(kHasMode);

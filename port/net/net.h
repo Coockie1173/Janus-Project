@@ -56,6 +56,7 @@ bool character_choice_text(PPCContext& c); //ge_choice_text and ge_choice_step f
 bool character_choice_step(PPCContext& c);
 void character_write(PPCContext& c, uint32_t ctrl, uint32_t stream); //behind a player's state: the skin the host gave it
 void character_read(PPCContext& c, uint32_t ctrl, uint32_t stream);
+void character_update(PPCContext& c, uint32_t ctrl); //after a controller's update: a pick that came late is given then
 void character_menu_update(const PPCContext& c, uint32_t menu); //the menu's update: the Character page's turning model
 uint32_t online_character(); //the pick, 0 for the map's
 uint32_t online_player_controller(uint32_t not_this); //a network game's player that isn't that one (made this level), 0 for none

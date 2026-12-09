@@ -195,7 +195,8 @@ void controller_update(PPCContext& c) {
     uint32_t ctrl = c.r[3], frame = ld32(kFrameCount);
     uint32_t player = guest_ptr(ctrl) ? ld32(ctrl + 4) : 0;
     bool forced = false;
-    bool again = (uint8_t)c.r[4] != 0 || (guest_ptr(ctrl) && ld32(ctrl + kCtrlHostCopyOf) != 0);
+    const bool redo = (uint8_t)c.r[4] != 0; //a step done again
+    bool again = redo || (guest_ptr(ctrl) && ld32(ctrl + kCtrlHostCopyOf) != 0);
     set_pitch_limit(g_pitch_limit_now = pitch_limit_of(ctrl));
     if (frame != g_local_frame && guest_ptr(player) && !again) {
         bool local = controller_is_local(c, ctrl, frame);
@@ -221,6 +222,7 @@ void controller_update(PPCContext& c) {
     }
     orig_controller_update(c);
     if (!again && guest_ptr(player)) net_trace_controller(ctrl, player, ctrl == g_local_ctrl);
+    if (!redo && guest_ptr(player) && network_game()) character_update(c, ctrl);
     if (ctrl == g_local_ctrl && frame == g_local_frame && !again && !is_tank(ctrl)) { //a tank has other things where the aim's blend is
         aim_lock_frame(ctrl);
         noclip_apply(ctrl);
