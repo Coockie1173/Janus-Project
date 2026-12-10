@@ -41,7 +41,13 @@ LEVELS = [
 	('railyard', [('mt_railyard', 'mt_{}', 0x0181BE04), ('mg_railyard', 'mg_{}', 0x018BBE04), ('md_railyard', 'md_{}', 0x0183BE04)]),
 	('statuepark', [('mt_statuepark', 'mt_{}', 0x0181BE05)]),
 	('zukovskys', [('mt_zukovskys', 'mt_{}', 0x0181BE06)]),
+	#its world is entities placed by mt_dubai's own map too (mt_ra_dubai is a test of a roof, a level of its own)
+	('dubai', [('mt_dubai', 'mt_{}', 0x0181BE07)]),
 ]
+#spawn points made entrance 1, the one a mission starts at: the file and the trigger. mt_dubai has
+#none, it starts at 0 (a room of level change pads to the sections, entrance 10 to 130); its spawn
+#has d3 0 (the others have none) and no d0, so that place is d0 1 then
+ENTRANCE_ONE = { 'mt_dubai': 0 }
 #the levels that load themselves: the empty file their mt_ loads, it loads the mt_ again
 ITSELF = { 'statuepark': 0x018B0011, 'zukovskys': 0x018B0007 }
 #links changed in triggers: the file, the trigger by its values (every one, in order), the link's bit
@@ -82,6 +88,30 @@ def put(b, at, value):
 def loads(b, old):
 	#the load triggers' d0 of a file: the hash with 05000000 behind it
 	return [at for at in places(b, old) if b[at + 4:at + 7] == LOAD]
+
+
+def rel(b, at):
+	v = struct.unpack_from('>i', b, at)[0]
+	return at + v if v else None
+
+
+def trigger_record(b, index):
+	#the map's trigger header (+0x58 of the first map): a count and the list (a pointer and a link a trigger)
+	triggers = rel(b, be32(b, rel(b, 0x74) + 8) + 0x58)
+	if index >= be32(b, triggers): raise SystemExit(f'no trigger {index}')
+	return rel(b, rel(b, triggers + 4) + index * 8)
+
+
+def entrance_one(b, index):
+	at = trigger_record(b, index)
+	flags = be32(b, at + 8)
+	if flags & 1 or not flags & 8: raise SystemExit(f'trigger {index}: flags {flags:08X}')
+	d3 = at + 0x30 + 4 * bin(flags & 7).count('1')
+	if be32(b, d3) != 0: raise SystemExit(f'trigger {index}: d3 {be32(b, d3):08X}')
+	values = b[at + 0x30:d3] + b[d3 + 4:at + 0x30 + 4 * bin(flags).count('1')]
+	put(b, at + 8, (flags & ~8) | 1)
+	b[at + 0x30:at + 0x30 + len(values) + 4] = struct.pack('>I', 1) + values
+	return at
 
 
 def relink(b, values, bit, to):
@@ -125,6 +155,8 @@ def main():
 				found = loads(b, ITSELF[name])
 				if len(found) != 1: raise SystemExit(f'{source}: {len(found)} loads of {ITSELF[name]:08X}')
 				put(b, found[0], level); changes.append(f'{source} +{found[0]:X} loads itself')
+			if source in ENTRANCE_ONE:
+				changes.append(f'{source} trigger {ENTRANCE_ONE[source]} at +{entrance_one(b, ENTRANCE_ONE[source]):X} entrance 1')
 			if i + 1 < len(files):
 				under = files[i + 1]
 				#the wrapper's one load is of something else, the others' of the file under them
