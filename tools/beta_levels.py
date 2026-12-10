@@ -22,6 +22,15 @@
 #Statue Park's and Zukovsky's worlds are in their mt_ (zones, placed entities), their mg_ and md_
 #are empty: an mt_ that loads itself is a level of one map, drawn and with all its triggers
 #
+#
+#the first person cutscenes (type 2, OB_Cutscene) never give the player back: e0 is an animscript
+#the start (fn_8003C3F0) makes an actor of, it takes the camera and arms and isn't let go when it's
+#deleted. every one is made a relay: e0 goes, d1 gets 0x50008 (its update, fn_8003C130, returns 0,
+#done, before the actor is started, and bit 8 leaves the cutscene byte 806EB6C8 alone, the guards
+#wait while it's set) and game flag 2, so on waking (in range or sent enable) the world's update
+#sends d15 to links 0..6 the once. the actor sent the links its own messages, so a d15 of none
+#becomes enable (0x22), what these levels start a cutscene with: endings' links are level changes
+#
 #the multiplayer maps are an mpt_ for each gamemode (fdm Conflict, tdm Team Conflict) that loads the
 #map's mpg_ (geometry, loads nothing): mg_ in the pack's folder, an mt_ in each gamemode's folder
 import struct
@@ -65,6 +74,9 @@ LINKS = [
 MAPS = [('archives', 0xBE11), ('facility', 0xBE12), ('railyard', 0xBE13), ('statpark', 0xBE14), ('zukovsky', 0xBE15)]
 MODES = [('fdm', 'conflict', 0), ('tdm', 'team_conflict', 0x10)]
 KIND = { 'mt': 0x01810000, 'mg': 0x018B0000, 'md': 0x01830000 }
+CUTSCENE = 2 #the trigger type of the first person cutscenes
+QUIET = 0x50008 #d1's bits: done at once, the cutscene byte left alone
+NONE, ENABLE = 0x41080000, 0x41080022 #d15: no message, enable
 WRAPPER = 'mg_statuepark' #an mt_ for the levels without one of the old build's that loads their geometry
 
 
@@ -95,11 +107,38 @@ def rel(b, at):
 	return at + v if v else None
 
 
+def trigger_header(b):
+	#the first map's (+0x58): a count, the list (a pointer and a link a trigger), scripts, types (16 bytes each)
+	return rel(b, be32(b, rel(b, 0x74) + 8) + 0x58)
+
+
 def trigger_record(b, index):
-	#the map's trigger header (+0x58 of the first map): a count and the list (a pointer and a link a trigger)
-	triggers = rel(b, be32(b, rel(b, 0x74) + 8) + 0x58)
+	triggers = trigger_header(b)
 	if index >= be32(b, triggers): raise SystemExit(f'no trigger {index}')
 	return rel(b, rel(b, triggers + 4) + index * 8)
+
+
+def quiet_cutscenes(b):
+	#every type 2 trigger a relay (the header's comment): its values taken out in bit order, changed, put back
+	triggers = trigger_header(b)
+	types = rel(b, triggers + 12)
+	done = []
+	for index in range(be32(b, triggers)):
+		at = trigger_record(b, index)
+		if be32(b, types + 16 * struct.unpack_from('>H', b, at)[0]) != CUTSCENE: continue
+		flags = be32(b, at + 8)
+		values = {bit: be32(b, at + 0x30 + 4 * k) for k, bit in enumerate(i for i in range(32) if flags >> i & 1)}
+		if 24 not in values: raise SystemExit(f'cutscene {index}: no animscript')
+		del values[24]
+		values[1] = values.get(1, 0) | QUIET
+		if values.get(15, NONE) == NONE: values[15] = ENABLE
+		if len(values) > bin(flags).count('1'): raise SystemExit(f'cutscene {index}: no room')
+		words = [values[bit] for bit in sorted(values)]
+		b[at + 0x30:at + 0x30 + 4 * bin(flags).count('1')] = struct.pack(f'>{len(words)}I', *words) + bytes(4 * (bin(flags).count('1') - len(words)))
+		put(b, at + 8, sum(1 << bit for bit in values))
+		put(b, at + 4, be32(b, at + 4) | 2)
+		done.append(index)
+	return done
 
 
 def entrance_one(b, index):
@@ -168,6 +207,9 @@ def main():
 				if file == out.format(PREFIX + name):
 					head = relink(b, values, bit, to)
 					changes.append(f'{source} trigger at +{head:X} link {bit - 16} ' + (f'to {to}' if to is not None else 'taken out'))
+			if out.startswith('mt_'):
+				quiet = quiet_cutscenes(b)
+				if quiet: changes.append(f'{source} cutscene(s) {", ".join(map(str, quiet))} relays')
 			path = dst / (out.format(PREFIX + name) + '.edb')
 			path.write_bytes(b)
 			print(f'{path.name} ({WRAPPER if source == "WRAPPER" else source}): {old:08X} -> {new:08X}')
