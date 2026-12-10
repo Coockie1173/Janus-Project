@@ -11,7 +11,7 @@
 #4 aligned place its hash is at; in mg_ and md_ the same 4 bytes turn up in mesh data too, so there
 #only the header and the loads change
 #
-#Airfield, Railyard, Statue Park and Zukovsky's are the old build's mt_ with what it loads. Facility
+#Airfield and Railyard are the old build's mt_ with what it loads. Facility
 #part 2 is its mg_ alone with an mt_ hash (it has a spawn point and loads nothing). Facility's mg_
 #isn't loaded by the old build's mt_facility (another file, with its own geometry), and a level of
 #more than one map wants one of geometry's kind among them (fn_8027D1A0 puts it second, and with
@@ -35,10 +35,10 @@ LEVELS = [
 	('facility', [('WRAPPER', 'mt_{}', 0x0181BE02), ('mg_facility', 'mg_{}', 0x018BBE02), ('md_facility', 'md_{}', 0x0183BE02)]),
 	('facility02', [('mg_facility02', 'mt_{}', 0x0181BE03)]),
 	('railyard', [('mt_railyard', 'mt_{}', 0x0181BE04), ('mg_railyard', 'mg_{}', 0x018BBE04), ('md_railyard', 'md_{}', 0x0183BE04)]),
-	#its geometry is in mt_ (the map's zones), its mg_ and md_ are empty: mt_ gets a geometry hash, under a wrapper
+	#its world is in mt_ (the map's zones), its mg_ and md_ are empty: mt_ gets a geometry hash, under a wrapper
 	('statuepark', [('WRAPPER', 'mt_{}', 0x0181BE05), ('mt_statuepark', 'mg_{}', 0x018BBE05), ('mg_statuepark', 'mg_{}_empty', 0x018BBE35), ('md_statuepark', 'md_{}', 0x0183BE05)]),
-	#no geometry anywhere: its mt_ has no zones, mg_ and md_ are empty
-	('zukovskys', [('mt_zukovskys', 'mt_{}', 0x0181BE06), ('mg_zukovskys', 'mg_{}', 0x018BBE06), ('md_zukovskys', 'md_{}', 0x0183BE06)]),
+	#the same, its world entities placed by its mt_'s map
+	('zukovskys', [('WRAPPER', 'mt_{}', 0x0181BE06), ('mt_zukovskys', 'mg_{}', 0x018BBE06), ('mg_zukovskys', 'mg_{}_empty', 0x018BBE36), ('md_zukovskys', 'md_{}', 0x0183BE06)]),
 ]
 #links taken out of triggers: the file, the trigger by its values (every one, in order) and the link's bit.
 #Airfield's start: range trigger 256 on the spawn point starts script trigger 255, the old build's
