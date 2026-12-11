@@ -375,12 +375,16 @@ void mouse_stick(ClassicState& s) {
     //the sensitivity goes by this read's aim, every read
     bool zl = (s.buttons & kZL) != 0;
     float across = stick_sens_for(0, zl), up = stick_sens_for(1, zl); //0 is an axis the game has turned off
+    //through a scope over Nintendo WFC the mouse's speed tops out at kScopeTurnTimes the console's
+    float top_x = zl ? scope_top_rate(g_local_ctrl, 0) : -1, top_y = zl ? scope_top_rate(g_local_ctrl, 1) : -1;
+    float want_x = top_x >= 0 ? std::clamp(rate_x, -top_x / kStickRate, top_x / kStickRate) : rate_x;
+    float want_y = top_y >= 0 ? std::clamp(rate_y, -top_y / kStickRate, top_y / kStickRate) : rate_y;
     //the game takes the dead zone off each axis by itself, so each gets past it by itself
     auto past_dead = [](float v) {
         return std::fabs(v) > 1e-7f ? std::copysign(std::min(1.0f, kStickDead + (1 - kStickDead) * std::fabs(v)), v) : 0.0f;
     };
-    float defl_x = across > 0 ? past_dead(rate_x / across) : 0.0f;
-    float defl_y = up > 0 ? past_dead(rate_y / (up * g_pitch_rate_scale)) : 0.0f;
+    float defl_x = across > 0 ? past_dead(want_x / across) : 0.0f;
+    float defl_y = up > 0 ? past_dead(want_y / (up * g_pitch_rate_scale)) : 0.0f;
     s.rx = std::clamp(s.rx + defl_x, -1.0f, 1.0f);
     s.ry = std::clamp(s.ry - defl_y, -1.0f, 1.0f);
 }
@@ -415,22 +419,35 @@ template <int I> void look_sens(PPCContext& c) {
 //with (the game's view, the weapon's own angle: fov.cpp), and the stick's deflection is made
 //for it (mouse_stick): the two turn the same, as far as a stick goes through a scope
 //
-//a scope over Nintendo WFC turns no faster than a console's stick turns it: full over at the scope
-//table's sensitivities, 0.09 across and 0.055 up and down whatever the options say (about 0.27 and
-//0.2 radians a second). the host turns a joined player with its own answer here, so joined the
-//aim goes to it as a console's does and the stick's deflection tops out at that by itself. a
-//host's own player, or the mouse turning the view itself, is held to it here (scope_top_rate)
+//a scope over Nintendo WFC: the host's own scope sensitivity is its table's 0.09 whatever this
+//console sent, and a full deflection of the stick turns 0.28 radians a second at that, far
+//slower than the mouse. so with a scope in the hand the aim goes to the host without the aim
+//bits (scope_command_hide): the host turns the player with the hip set (kStickSens), and here
+//this console's player and its host's copy are answered the hip set too while aimed, so the
+//three turn the same. the scope itself is this console's: the zoom, the sway and the shot,
+//which the shooter's console works out (fn_8012E1A0 fires and sends where from and which way,
+//message 0x21; the host only makes the bullet, fn_801DEDC0)
+//
+//the mouse still turns a scope no faster than kScopeTurnTimes a console's stick at full over
+//(the table's 0.09 across and 0.055 up and down, about 0.27 and 0.2 radians a second): joined
+//the mouse's speed on the stick is held to it (mouse_stick), hosting or in the direct mode the
+//mouse's own turn (scope_top_rate). at the console's speed exactly, the stick at the table's
+//sensitivity was full over most of the time and the view wobbled
 const uint32_t kCtrlFovDrawn = 0x71C; //the angle the view is drawn with (fov.cpp)
 const uint32_t kScopeSens = 0x805E0468; //the scope table's two sensitivities, what out+0x18 and +0x1C get from it
+const uint32_t kCmdAim = 0x40; //aim in the command's pressed (+0x34) and held (+0x38) buttons, measured
+const float kScopeTurnTimes = 2.0f;
+std::atomic<bool> g_scope_hidden{false}; //a scope is in the hand, the host isn't told about the aim
 std::atomic<bool> g_local_scoped{false}; //this console's player is aimed with a scope, as of its last look update
 bool scope_answer(uint32_t out) { return ld32(out + 0x18) == ld32(kScopeSens) && ld32(out + 0x1C) == ld32(kScopeSens + 4); }
 bool wfc_scope_capped() { return network_game() && !modded_lobby(); }
 
-//the fastest the mouse may turn this controller, radians a second across (0) or up and down (1), below 0 for no cap
+//the fastest the mouse may turn this controller through a scope, radians a second across (0) or up
+//and down (1), below 0 for no cap
 float scope_top_rate(uint32_t ctrl, int axis) {
     if (!wfc_scope_capped() || ctrl != g_local_ctrl || !g_local_scoped || !guest_ptr(ctrl) || !ld8(ctrl + 0xD00)) return -1;
     float sens = std::max(ldf(kScopeSens + 4 * axis), 0.0f);
-    return kStickRate * sens * (axis ? g_pitch_rate_scale : 1.0f);
+    return kScopeTurnTimes * kStickRate * sens * (axis ? g_pitch_rate_scale : 1.0f);
 }
 
 PPCFunc orig_look_settings = nullptr;
@@ -441,21 +458,33 @@ void look_settings(PPCContext& c) {
     float theirs = hosted && ours ? host_drawn_fov() : 0;
     uint32_t drawn = theirs > 0 ? ld32(ctrl + kCtrlFovDrawn) : 0;
     if (theirs > 0) stf(ctrl + kCtrlFovDrawn, theirs);
-    //the answer with the aim the other way as well, for the read that changes it (stick_sens_for)
-    //the game's own answer only reads the controller
+    //the answer with the aim the other way as well, for the read that changes it (stick_sens_for),
+    //and for a hidden scope the hip's while aimed. the game's own answer only reads the controller
     float other[2] = {kStickSens, kStickSens};
+    uint32_t hip[10] = {};
     bool aimed = ld8(ctrl + 0xD00) != 0, local = hosted && ctrl == g_local_ctrl && g_stick_took && guest_ptr(out);
-    if (local) {
+    bool copy = hosted && ours && ctrl != g_local_ctrl && guest_ptr(out) && g_scope_hidden && aimed;
+    bool scope = false, have_hip = false;
+    if (local || copy) {
         st8(ctrl + 0xD00, aimed ? 0 : 1);
         orig_look_settings(c);
         st8(ctrl + 0xD00, aimed ? 1 : 0);
         c.r[3] = ctrl; c.r[4] = out;
         for (int i = 0; i < 2; ++i) other[i] = g_sens_ours[!aimed] ? std::max(ldf(out + 0x18 + 4 * i), 0.0f) : kStickSens;
+        if (aimed) { for (int i = 0; i < 10; ++i) hip[i] = ld32(out + 4 * i); have_hip = true; }
+        else scope = scope_answer(out);
     }
     orig_look_settings(c);
     if (theirs > 0) st32(ctrl + kCtrlFovDrawn, drawn);
-    bool scope = aimed && guest_ptr(out) && scope_answer(out);
-    if (ctrl == g_local_ctrl) g_local_scoped = scope;
+    if (ctrl == g_local_ctrl) g_local_scoped = aimed && guest_ptr(out) && scope_answer(out);
+    if (local) {
+        if (aimed) scope = scope_answer(out);
+        bool hide = scope && !modded_lobby();
+        if (hide != g_scope_hidden) rt_log("goldeneye: %s", hide ? "a scope in the hand, its aim stays off the host's command" : "the aim goes to the host again");
+        g_scope_hidden = hide;
+    }
+    if (g_scope_hidden && aimed && have_hip)
+        for (int i = 0; i < 10; ++i) st32(out + 4 * i, hip[i]);
     if (!g_stick_took || !guest_ptr(out)) return;
     static const bool trace = std::getenv("GE_TRACEAIM") != nullptr;
     static uint32_t seen[2] = {};
@@ -463,30 +492,63 @@ void look_settings(PPCContext& c) {
         seen[0] = ld32(out + 0x18); seen[1] = ld32(out + 0x1C);
         rt_log("aim: frame %u the game's look sensitivities %.3f across, %.3f up and down, aim held %d, drawn at %.1f degrees%s%s", ld32(kFrameCount),
                ldf(out + 0x18), ldf(out + 0x1C), ld8(ctrl + 0xD00), ldf(ctrl + kCtrlFovDrawn), hosted ? ", kept: the host's" : "",
-               scope ? ", a scope" : "");
+               g_scope_hidden ? ", scope hidden" : "");
     }
     if (hosted) {
         //once the game has kStickSens in the set it reads here, before that the deflection stays kStickSens's
-        bool sent = g_sens_ours[aimed];
+        //a hidden scope's aim is the hip's on the host
+        bool hidden = g_scope_hidden;
+        bool sent = g_sens_ours[hidden ? 0 : aimed];
         if (local) {
             for (int i = 0; i < 2; ++i) {
-                g_stick_sens[aimed][i] = sent ? std::max(ldf(out + 0x18 + 4 * i), 0.0f) : kStickSens;
-                g_stick_sens[!aimed][i] = other[i];
+                float now = sent ? std::max(ldf(out + 0x18 + 4 * i), 0.0f) : kStickSens;
+                g_stick_sens[aimed][i] = now;
+                g_stick_sens[!aimed][i] = hidden ? now : other[i];
             }
             g_stick_aimed = aimed;
         }
         return;
     }
-    //a scope over Nintendo WFC keeps the table, whoever's player this is
-    bool keep = scope && wfc_scope_capped();
     for (int i = 0; i < 2; ++i) {
         uint32_t at = out + 0x18 + 4 * i;
-        if (ldf(at) > 0 && !keep) stf(at, kStickSens);
-        if (ctrl != g_local_ctrl && keep) continue;
-        g_stick_sens[0][i] = kStickSens;
-        g_stick_sens[1][i] = keep ? std::max(ldf(at), 0.0f) : kStickSens;
+        if (ldf(at) > 0) stf(at, kStickSens);
+        g_stick_sens[0][i] = g_stick_sens[1][i] = kStickSens;
     }
     if (ctrl == g_local_ctrl) g_stick_aimed = aimed;
+}
+
+//the command as the host gets it: no aim, and the move stick down to the aimed speed, which the
+//host otherwise only walks a player at with the aim (ge_move_speed: 2.6 against 4.2, crouched
+//1.9 against 2.2). the command itself stays as it was for this console's own two players
+const uint32_t kMoveStand = 0x806E947C, kMoveAimed = 0x806E9480, kMoveCrouch = 0x806E9484, kMoveCrouchAimed = 0x806E9488;
+const uint32_t kCtrlCrouched = 0xC54;
+ScopeHidden scope_command_hide(uint32_t cmd) {
+    ScopeHidden h{};
+    uint32_t ctrl = g_local_ctrl;
+    if (!g_scope_hidden || !joined_game() || modded_lobby() || !guest_ptr(cmd) || !guest_ptr(ctrl)) return h;
+    h.on = true;
+    h.pressed = ld32(cmd + 0x34);
+    h.held = ld32(cmd + 0x38);
+    h.stick[0] = ld32(cmd + 8);
+    h.stick[1] = ld32(cmd + 0xC);
+    st32(cmd + 0x34, h.pressed & ~kCmdAim);
+    st32(cmd + 0x38, h.held & ~kCmdAim);
+    if (h.held & kCmdAim) {
+        bool crouched = ld8(ctrl + kCtrlCrouched) != 0;
+        float slow = ldf(crouched ? kMoveCrouchAimed : kMoveAimed), fast = ldf(crouched ? kMoveCrouch : kMoveStand);
+        float k = fast > 0 && slow > 0 && slow < fast ? slow / fast : 1.0f;
+        stf(cmd + 8, ldf(cmd + 8) * k);
+        stf(cmd + 0xC, ldf(cmd + 0xC) * k);
+    }
+    return h;
+}
+
+void scope_command_restore(uint32_t cmd, const ScopeHidden& h) {
+    if (!h.on || !guest_ptr(cmd)) return;
+    st32(cmd + 0x34, h.pressed);
+    st32(cmd + 0x38, h.held);
+    st32(cmd + 8, h.stick[0]);
+    st32(cmd + 0xC, h.stick[1]);
 }
 
 void install_look() {
