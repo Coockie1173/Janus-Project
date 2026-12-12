@@ -31,6 +31,11 @@ bool estate_poke(uint32_t at); //a poke into code done by estate.cpp
 uint32_t estate_text(uint32_t hash); //its name's text, 0 for another hash
 uint32_t estate_conflict_row(uint32_t& text); //Estate's level and its name's hash when the patch adds it to Conflict, 0 otherwise
 
+//outpost.cpp
+void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes); //Outpost's Team Conflict spawns, when the patch has them as we know them, get their sites
+bool outpost_poke(uint32_t at); //a poke done by outpost.cpp
+bool outpost_data(uint32_t at); //one of its table's or records' words: made, it is read from there
+
 //owned.cpp
 void install_owned(); //client-owned players online
 //hits.cpp

@@ -26,7 +26,7 @@ namespace ge {
 //  second version with the sprint and falls; the third, the movement state its own, is the second's
 //  with li r8, 0x31E in its cave: WANIM's mask of the states a joined console keeps)
 //- so is the welcome message (a GameText hash that becomes a bare "%s" for the server's popup)
-//- and Mr. White's Estate in Conflict (estate.cpp)
+//- and Mr. White's Estate in Conflict (estate.cpp), and Outpost's Team Conflict spawns (outpost.cpp)
 //- and online characters (character.cpp, charsel/build.py): the Character row it writes into the
 //  online menu's rows is data and made, its code is known by its cave's first word and its hooks
 //- a write of the word the code already has changes nothing (a patch's undoing of an older one)
@@ -149,6 +149,7 @@ void ApplyPatch(PPCContext& c)
 		owned_from_patch(0);
 		character_from_patch(false);
 		estate_from_patch({});
+		outpost_from_patch({});
 		g_welcome = false;
 		g_patch_tick = 0;
 		return;
@@ -188,6 +189,7 @@ void ApplyPatch(PPCContext& c)
 	std::vector<std::pair<uint32_t, uint32_t>> all;
 	for (uint32_t i = 0; i < pokes; ++i) all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
 	estate_from_patch(all);
+	outpost_from_patch(all);
 	float tick = 0;
 	for (const auto& [at, word] : all)
 		if (at == kNetTick) std::memcpy(&tick, &word, 4);
@@ -211,6 +213,12 @@ void ApplyPatch(PPCContext& c)
 			if (at >= kEstateCaves.from && at < kEstateCaves.to) st32(at, word); //its name's text is read from there
 			++ours;
 			what = "Mr. White's Estate, done here";
+		}
+		else if (outpost_poke(at))
+		{
+			if (outpost_data(at)) st32(at, word); //its table and records are read from there
+			++ours;
+			what = "Outpost's Team Conflict spawns, done here";
 		}
 		else if (InAny(at, kDolCode) && ld32(at) == word) { ++ours; what = "the code's own word, nothing to do"; }
 		else if (InAny(at, kDolCode)) { ++code; what = "left out (code)"; }
