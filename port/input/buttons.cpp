@@ -30,6 +30,8 @@ const uint32_t kClA = 0x0010, kClB = 0x0040, kClZR = 0x0004, kClZL = 0x0080; //K
 //and counts as held for the end unless an action on offer is "hold b". the other actions stay b's
 //only for the local controller: split screen's other players keep b, and in a game someone
 //else hosts the host works out the sprint from b, so there the sprint key presses b
+//not with a real Wii Remote on channel 1 (wiikit's wiimote.cpp): the game's own Remote and Nunchuk
+//layout has the sprint on A, and the Remote's buttons stay as they are
 const uint32_t kActPressed = 0x534, kActHeld = 0x538, kActSprint = 4;
 const uint32_t kExtraSprint = 1;
 std::atomic<bool> g_sprint_key{false}; //as the pad was last read
@@ -51,9 +53,14 @@ void sprint_frame() {
     g_sprint_held = down;
 }
 
+bool remote_played() {
+    RemoteState r;
+    return video_remote(0, r);
+}
+
 template <int I> void sprint_read(PPCContext& c) {
     uint32_t ctrl = c.r[3];
-    if (ctrl != g_local_ctrl || ld32(kFrameCount) - g_local_frame >= 4 || joined_game()) { orig_sprint[I](c); return; }
+    if (ctrl != g_local_ctrl || ld32(kFrameCount) - g_local_frame >= 4 || joined_game() || remote_played()) { orig_sprint[I](c); return; }
     uint32_t pressed = ld32(ctrl + kActPressed), held = ld32(ctrl + kActHeld);
     st32(ctrl + kActPressed, (pressed & ~kActSprint) | (g_sprint_pressed ? kActSprint : 0));
     st32(ctrl + kActHeld, (held & ~kActSprint) | (g_sprint_held ? kActSprint : 0));
@@ -66,7 +73,7 @@ const uint32_t kActions = 0x805D4020, kActionSize = 0x1C, kActionNone = 0x465000
 PPCFunc orig_action_update = nullptr;
 void sprint_action(PPCContext& c) {
     uint32_t ctrl = c.r[3];
-    if (ctrl != g_local_ctrl || ld32(kFrameCount) - g_local_frame >= 4 || joined_game() || !g_sprint_held) { orig_action_update(c); return; }
+    if (ctrl != g_local_ctrl || ld32(kFrameCount) - g_local_frame >= 4 || joined_game() || !g_sprint_held || remote_played()) { orig_action_update(c); return; }
     bool forward = false, hold = false; //an action on b with the stick forward is on offer, or one that's "hold b"
     for (uint32_t a = kActions; a < kActions + 4 * kActionSize; a += kActionSize) {
         if (ld32(a) == kActionNone || ld32(a + 0x10) != kActSprint) continue;

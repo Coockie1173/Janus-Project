@@ -6430,7 +6430,7 @@ index 75fec5e..4839c02 100644
 +// depends on), registered once before the first state, in the same order every run
 +void rt_state_register(const char* name, std::function<void(StateIO&)> fn);
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
-index 1f97bc4..8879bf4 100644
+index 1f97bc4..2912068 100644
 --- a/runtime/runtime.cmake
 +++ b/runtime/runtime.cmake
 @@ -11,9 +11,14 @@ add_library(wiikit_core OBJECT ${_rt}/core.cpp ${_rt}/mem.cpp ${_rt}/rso.cpp)
@@ -6438,7 +6438,7 @@ index 1f97bc4..8879bf4 100644
  add_library(wiikit_hw OBJECT ${_rt}/os.cpp ${_rt}/hw.cpp ${_rt}/gx.cpp ${_rt}/ios.cpp ${_rt}/sysconf.cpp
              ${_rt}/disc.cpp ${_rt}/boot.cpp ${_rt}/wpad.cpp ${_rt}/ax.cpp ${_rt}/audio.cpp
 -            ${_rt}/video.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp)
-+            ${_rt}/video.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
++            ${_rt}/video.cpp ${_rt}/wiimote.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
  find_package(SDL3 REQUIRED CONFIG)
  target_link_libraries(wiikit_hw PUBLIC SDL3::SDL3)
 +find_package(OpenSSL REQUIRED)                   # /dev/net/ssl (ios_net.h)
@@ -6704,7 +6704,7 @@ index 0000000..5f20bc9
 +    return true;
 +}
 diff --git a/runtime/video.cpp b/runtime/video.cpp
-index 5726093..5adef31 100644
+index 5726093..f212ea3 100644
 --- a/runtime/video.cpp
 +++ b/runtime/video.cpp
 @@ -46,7 +46,7 @@ constexpr int EFB_W = 640, EFB_H = 528;
@@ -7845,29 +7845,29 @@ index 5726093..5adef31 100644
 -        glDisable(GL_BLEND);
 -        glDisable(GL_COLOR_LOGIC_OP);
 +        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-+    }
-+    if (scene) {
-+        glDepthMask(GL_TRUE);
-+        glClearDepth(1.0);
-+        glClear(GL_DEPTH_BUFFER_BIT);
      }
 -    // GX's front faces are clockwise on screen: counter-clockwise for GL,
 -    // whose y runs the other way over the same rows
 -    if (tri && cull) { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); }
 -    else glDisable(GL_CULL_FACE);
-+}
-+
-+// An EFB copy: the scene is in what is copied; a copy that clears takes it out again.
-+void dbg_copy(bool clears) {
-+    if (clears) dbg_drawn = false;
-+    else if (dbg_waiting) dbg_draw();
-+    else dbg_drawn = false;                          // what is drawn in 3D after a copy is another pass
++    if (scene) {
++        glDepthMask(GL_TRUE);
++        glClearDepth(1.0);
++        glClear(GL_DEPTH_BUFFER_BIT);
++    }
 +}
  
 -    if (xf_lo < xf_hi) {
 -        glNamedBufferSubData(xf_ubo, xf_lo * 4, (xf_hi - xf_lo) * 4, &xf[xf_lo]);
 -        xf_lo = 0x1058;
 -        xf_hi = 0;
++// An EFB copy: the scene is in what is copied; a copy that clears takes it out again.
++void dbg_copy(bool clears) {
++    if (clears) dbg_drawn = false;
++    else if (dbg_waiting) dbg_draw();
++    else dbg_drawn = false;                          // what is drawn in 3D after a copy is another pass
++}
++
 +// True: the draw about to be made is one the debug scene stands in for.
 +bool dbg_hides() {
 +    if (!dbg_on) return false;
@@ -8750,7 +8750,7 @@ index 5726093..5adef31 100644
  void video_take_mouse_motion(float& dx, float& dy) {
      std::lock_guard<std::mutex> lk(motion_mx);
      dx = motion_x; dy = motion_y;
-@@ -1473,12 +2691,36 @@ PadState video_pad() {
+@@ -1473,12 +2691,50 @@ PadState video_pad() {
      return pad;
  }
  ClassicState video_classic(int chan) {
@@ -8764,7 +8764,21 @@ index 5726093..5adef31 100644
  }
  void video_set_rumble(int chan, bool on) {
      if (chan >= 0 && chan < 4) rumble_want[chan] = on;
++    remote_rumble(chan, on);
  }
++bool video_remote(int chan, RemoteState& s) {
++    if (!opt.enabled || !remote_state(chan, s)) return false;
++    if (input_blocked) {                              // an overlay has the input: the Remote stays, idle and pointing where it was
++        RemoteState idle;
++        idle.connected = true;
++        idle.nunchuk = s.nunchuk;
++        idle.x = s.x;
++        idle.y = s.y;
++        idle.battery = s.battery;
++        s = idle;
++    }
++    return true;
++}
 +bool g_present_on_frame = false;
 +
 +// held, the window keeps the picture it shows: frames drawn meanwhile run unseen (a look ahead that's
@@ -8787,7 +8801,19 @@ index 5726093..5adef31 100644
  void video_retrace() {
      retraces.fetch_add(1);
      if (wake) SDL_SignalSemaphore(wake);
-@@ -1497,15 +2739,25 @@ void video_run(const char* title) {
+@@ -1486,7 +2742,11 @@ void video_retrace() {
+ 
+ // ---- the window --------------------------------------------------------------------------------
+ void video_run(const char* title) {
++    // a real Wii Remote is wiimote.cpp's, not a pad: on Linux hid-wiimote
++    // makes gamepads of it too (an environment that says otherwise wins)
++    if (remote_enabled()) SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "0x057E/0x0306,0x057E/0x0330", SDL_HINT_DEFAULT);
+     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) rt_die("video: SDL_Init: %s", SDL_GetError());
++    remote_start();
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+@@ -1497,15 +2757,25 @@ void video_run(const char* title) {
      // fullscreen is SDL's borderless one at the desktop's mode: the other
      // windows stay, and the picture keeps its shape with bars at the sides
      int w0 = opt.window_w ? opt.window_w : (opt.widescreen ? 1280 : 960), h0 = opt.window_h ? opt.window_h : 720;
@@ -8814,7 +8840,7 @@ index 5726093..5adef31 100644
      rt_log("video: %s, %s", (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
      if (debug) {
          glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
-@@ -1514,10 +2766,17 @@ void video_run(const char* title) {
+@@ -1514,10 +2784,17 @@ void video_run(const char* title) {
      wake = SDL_CreateSemaphore(0);
      load_keys(opt.keys.empty() ? std::string("keys.txt") : opt.keys);
      if (opt.scale <= 0) {
@@ -8834,7 +8860,7 @@ index 5726093..5adef31 100644
          float aspect = opt.widescreen ? 16.0f / 9 : 4.0f / 3;
          float sh = std::min((float)wh, (float)ww / aspect);
          S = std::clamp((int)std::ceil(sh / 480 - 0.01f), 1, 4);
-@@ -1529,11 +2788,17 @@ void video_run(const char* title) {
+@@ -1529,11 +2806,17 @@ void video_run(const char* title) {
      uint64_t frames_then = 0;
      uint32_t seen = retraces.load();
      std::string base_title = title;
@@ -8852,7 +8878,7 @@ index 5726093..5adef31 100644
              if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
              if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
              // F11 or Alt+Enter: fullscreen and back
-@@ -1560,7 +2825,23 @@ void video_run(const char* title) {
+@@ -1560,7 +2843,23 @@ void video_run(const char* title) {
              }
          }
          auto now = Clock::now();
@@ -8876,7 +8902,7 @@ index 5726093..5adef31 100644
          if (quit) {
              rt_log("video: %llu frames, %llu presents, %llu draws, %llu programs (%llu linked, %llu from the shader cache)",
                     (unsigned long long)cnt.frames, (unsigned long long)cnt.presents,
-@@ -1574,6 +2855,40 @@ void video_run(const char* title) {
+@@ -1574,6 +2873,40 @@ void video_run(const char* title) {
          {
              bool rel = want_relative && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
              if (rel != SDL_GetWindowRelativeMouseMode(win)) SDL_SetWindowRelativeMouseMode(win, rel);
@@ -8917,7 +8943,7 @@ index 5726093..5adef31 100644
              float dx = 0, dy = 0;
              SDL_GetRelativeMouseState(&dx, &dy);
              if (rel) {
-@@ -1592,12 +2907,20 @@ void video_run(const char* title) {
+@@ -1592,12 +2925,20 @@ void video_run(const char* title) {
                  double vtx = ms(g_vperf.vtx), tex = ms(g_vperf.tex), wait = ms(g_vperf.wait), draw = ms(g_vperf.draw),
                         pres = ms(g_vperf.present);
                  rt_log("perf: %.1f fps; frame %.1f ms; game thread: vertices %.1f, textures %.1f, waiting for the renderer %.1f; "
@@ -8939,7 +8965,7 @@ index 5726093..5adef31 100644
          for (int k = 0; k < 16; ++k) {
              Chunk c;
              {
-@@ -1608,7 +2931,10 @@ void video_run(const char* title) {
+@@ -1608,7 +2949,10 @@ void video_run(const char* title) {
              }
              if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
              auto te = Clock::now();
@@ -8950,7 +8976,7 @@ index 5726093..5adef31 100644
              if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
              {
                  std::lock_guard<std::mutex> lk(qmx);
-@@ -1619,15 +2945,98 @@ void video_run(const char* title) {
+@@ -1619,15 +2963,98 @@ void video_run(const char* title) {
              q_space.notify_all();
              busy = true;
              if (retraces.load() != seen) break;
@@ -9051,7 +9077,7 @@ index 5726093..5adef31 100644
      }
  }
 diff --git a/runtime/video.h b/runtime/video.h
-index ecfb499..7c0b1e4 100644
+index ecfb499..7ab146e 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
 @@ -3,7 +3,7 @@
@@ -9166,7 +9192,7 @@ index ecfb499..7c0b1e4 100644
  PadState video_pad();
  // A Classic Controller on each of the four channels (for a game that plays
  // with one: wpad_set_classic). Gamepads (SDL's: XInput, DualShock and
-@@ -87,7 +128,10 @@ PadState video_pad();
+@@ -87,16 +128,118 @@ PadState video_pad();
  // the mouse buttons (the key file's [Classic Controller]), merged with its
  // pad: buttons OR'd, each stick from whichever source is deflected more.
  // Buttons are KPAD's Classic bits; sticks -1..1, y up; triggers 0..1.
@@ -9177,8 +9203,40 @@ index ecfb499..7c0b1e4 100644
 +struct ClassicState { bool connected = false; uint32_t buttons = 0; float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; uint32_t extra = 0; };
  ClassicState video_classic(int chan);
  // The Remote's motor on a channel: its pad rumbles (the Remote's own on
- // channel 1 when a pad is there).
-@@ -96,7 +140,76 @@ void video_set_rumble(int chan, bool on);
+-// channel 1 when a pad is there).
++// channel 1 when a pad is there), and a real Remote there.
+ void video_set_rumble(int chan, bool on);
++// A real Wii Remote on a channel (wiimote.cpp: one paired with the host over
++// Bluetooth, read as HID), as KPAD makes it out: buttons in KPAD's bits (with
++// the Nunchuk's C and Z); acc in g in KPAD's frame (level, buttons up: 0, -1,
++// 0); the pointer -1..1 with y down from the sensor bar's dots (dots: how many
++// the camera sees, 0 to 2; with none the pointer is where it was); horizon
++// the Remote's roll, (1, 0) level; dist metres from the sensor bar; the
++// Nunchuk's stick (-1..1, y up) and acc. acc_raw, nacc_raw: the same in
++// WPAD's counts along the Remote's own axes (512 at 0 g, a g 104 on the
++// Remote, 200 on the Nunchuk). battery 0 to 4.
++struct RemoteState {
++    bool connected = false, nunchuk = false;
++    uint32_t buttons = 0;
++    float acc[3] = {0, -1, 0};
++    int dots = 0;
++    float x = 0, y = 0, horizon[2] = {1, 0}, dist = 2;
++    float sx = 0, sy = 0, nacc[3] = {0, -1, 0};
++    int16_t acc_raw[3] = {512, 512, 616}, nacc_raw[3] = {512, 512, 712};
++    int battery = 4;
++};
++// False when no real Remote is on the channel; idle while an overlay has the input.
++bool video_remote(int chan, RemoteState& s);
++// wiimote.cpp's own: started by the window (video_run), off with WIIKIT_REMOTES=0
++bool remote_enabled();
++void remote_start();
++bool remote_state(int chan, RemoteState& s);
++void remote_rumble(int chan, bool on);
++// Whether a real Remote's motor runs when the game asks: on, as a console
++// ships. Off stops a rumble that is going on. A pad's rumble stays as it is.
++bool remote_rumble_enabled();
++void remote_set_rumble_enabled(bool on);
+ // Relative mouse, for a port that turns the mouse's motion into a stick or a
  // view: the cursor is captured while the window has the focus (released for
  // the pause box), and the motion is summed until taken.
  void video_set_relative_mouse(bool on);
@@ -9298,8 +9356,576 @@ index 250d419..5cb1261 100644
      if (!mem_init()) rt_die("cannot reserve the guest address space");
      if (vo.keys.empty()) vo.keys = root + "/../keys.txt";
      vo.shader_cache = root + "/../shadercache";
+diff --git a/runtime/wiimote.cpp b/runtime/wiimote.cpp
+new file mode 100644
+index 0000000..62e74ad
+--- /dev/null
++++ b/runtime/wiimote.cpp
+@@ -0,0 +1,562 @@
++// wiikit runtime — real Wii Remotes, read through the host's HID (SDL's hidapi).
++//
++// A Remote paired with the host over Bluetooth is a HID device of Nintendo's
++// (057E:0306, the later RVL-CNT-01-TR 057E:0330) that speaks the Remote's own
++// reports (wiibrew.org/wiki/Wiimote). A thread of its own looks for them
++// whenever the host's HID devices change (and every few seconds), sets each
++// one up and reads it:
++//   - its channel's player LED; the motor when the game asks (remote_rumble),
++//     unless a port turned it off (remote_set_rumble_enabled)
++//   - the accelerometer's calibration, from the Remote's EEPROM at 0x16
++//   - the IR camera at the Wii's sensitivity 3, in the basic mode (ten bytes
++//     for four dots)
++//   - an extension: a Nunchuk is set up unencrypted (0xA400F0 = 55, 0xA400FB
++//     = 00), told by its id at 0xA400FA, its calibration read at 0xA40020
++//   - data reports 0x37, continuously: buttons, the accelerometer, the IR
++//     dots and six bytes of the extension. A report of another kind (on Linux
++//     hid-wiimote sets the mode it wants when something opens its input
++//     devices) is read for what it has, and 0x37 asked for again
++// A status report (0x20, an extension plugged in or out, or the answer to
++// the battery's poll) stops the data reports until the mode is set again.
++//
++// A Remote takes the lowest channel no other Remote has, in the order they
++// are found. wpad.cpp gives the game a Remote there, with a Nunchuk when one
++// is plugged in, in place of what video.cpp has on that channel.
++//
++// What the game gets is what KPAD makes of the samples (video.h's
++// RemoteState). The raw axes are SDL's reading of them (its Wii driver): x to
++// the Remote's left, y towards its back, z out of its face, +1 g upward at
++// rest. KPAD's frame, as wpad.cpp has always held the Remote: x to the right,
++// y out of the face, z towards the screen, the reading being gravity (level,
++// buttons up: 0, -1, 0). The pointer is the dots' midpoint, -1..1 across the
++// camera with y down (the camera's x grows to the left and its y upward as it
++// sees the room, so the midpoint's offset from the centre is where the Remote
++// points; checked with a Remote), turned back by the Remote's roll. With one
++// dot seen, the other is where it was last from it.
++//
++// WIIKIT_REMOTES=0        no real Remotes are looked for
++// WIIKIT_REMOTE_GAIN=G    the pointer's travel: G times the camera's (1)
++// WIIKIT_REMOTE_FLIP_X=0  the pointer's left and right as the camera sees them
++//                         (flipped by default: that is how it played right here)
++// WIIKIT_REMOTE_FLIP_Y=1  the pointer's up and down the other way round
++// WIIKIT_REMOTE_LOG=1     log every report that isn't a data report
++#include "rt.h"
++#include "video.h"
++#include <SDL3/SDL.h>
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace {
++
++using Clock = std::chrono::steady_clock;
++using std::chrono::milliseconds;
++
++constexpr uint16_t kNintendo = 0x057E, kRemote = 0x0306, kRemoteTR = 0x0330;
++constexpr int kReportMax = 32;                       // the Remote's are 22 bytes at most
++constexpr uint8_t kLeds = 0x11, kRumble = 0x10, kMode = 0x12, kIr = 0x13, kIr2 = 0x1A, kStatusAsk = 0x15,
++                  kWrite = 0x16, kRead = 0x17;
++constexpr uint8_t kStatus = 0x20, kReadData = 0x21, kAck = 0x22, kDataMode = 0x37;
++constexpr uint32_t kCalibration = 0x0016;            // EEPROM: the accelerometer's 0 g and 1 g
++constexpr uint32_t kIrEnable = 0xB00030, kIrBlock1 = 0xB00000, kIrBlock2 = 0xB0001A, kIrMode = 0xB00033;
++constexpr uint32_t kExtInit1 = 0xA400F0, kExtInit2 = 0xA400FB, kExtId = 0xA400FA, kExtCalibration = 0xA40020;
++// the Wii's IR sensitivity 3 (wiibrew's table), SYSCONF's default
++constexpr uint8_t kIrSens1[9] = {0x02, 0x00, 0x00, 0x71, 0x01, 0x00, 0xAA, 0x00, 0x64}, kIrSens2[2] = {0x63, 0x03};
++constexpr int kCamW = 1024, kCamH = 768, kNoDot = 1023;
++constexpr float kCamFovX = 0.72f;                    // radians across the camera's width, about 41 degrees
++constexpr float kBarWidth = 0.2f;                    // metres between the sensor bar's two clusters
++constexpr float kTau = 6.28318531f;
++// WPAD's counts (wpad.cpp's WPADGetAccGravityUnit): 0 g at 512, a g 104 on the Remote and 200 on the Nunchuk
++constexpr float kWpadZero = 512, kWpadUnit = 104, kWpadFsUnit = 200;
++
++struct Axes { float zero[3], one[3]; };              // 10-bit counts
++struct Remote {
++    SDL_hid_device* dev = nullptr;
++    std::string path;
++    int chan = -1;
++    bool failed = false;
++    bool rumble = false;
++    bool ext = false, ext_pending = false, nunchuk = false;
++    bool mode_lost = true;
++    Clock::time_point last_report, mode_asked, status_asked;
++    Axes acc{{512, 512, 512}, {616, 616, 616}};
++    Axes nacc{{512, 512, 512}, {716, 716, 716}};
++    float stick_min[2] = {35, 35}, stick_mid[2] = {128, 128}, stick_max[2] = {225, 225};
++    float roll = 0;                                  // radians, clockwise as the player sees it
++    float pair_x = 0, pair_y = 0;                    // the second dot from the first, camera pixels
++    bool pair_known = false;
++    float mid_x = kCamW / 2, mid_y = kCamH / 2;      // the last midpoint
++    RemoteState st;
++};
++
++std::mutex slots_mx;
++RemoteState slots[4];                                // what the game reads, by channel
++std::atomic<bool> rumble_want[4];
++std::atomic<bool> rumble_allowed{true};             // remote_set_rumble_enabled: the motor runs when the game asks
++std::atomic<bool> stop{false};
++std::thread worker;
++float gain = 1.0f, flip_x = -1.0f, flip_y = 1.0f;
++bool log_reports = false;
++
++void publish(const Remote& r) {
++    if (r.chan < 0) return;
++    std::lock_guard<std::mutex> lk(slots_mx);
++    slots[r.chan] = r.st;
++}
++
++// ---- reports out ---------------------------------------------------------------------------------
++// Every report out carries the motor's bit (bit 0 of its first byte).
++bool send(Remote& r, const uint8_t* data, size_t n) {
++    uint8_t buf[kReportMax] = {};
++    n = std::min(n, sizeof buf);
++    std::memcpy(buf, data, n);
++    buf[1] = (uint8_t)((buf[1] & ~1) | (r.rumble ? 1 : 0));
++    if (SDL_hid_write(r.dev, buf, n) < 0) {
++        if (!r.failed) rt_log("wiimote: channel %d: report %02X couldn't be sent: %s", r.chan + 1, buf[0], SDL_GetError());
++        r.failed = true;
++        return false;
++    }
++    return true;
++}
++bool send(Remote& r, std::initializer_list<uint8_t> bytes) { return send(r, bytes.begin(), bytes.size()); }
++
++void handle(Remote& r, const uint8_t* b, int n);
++
++// Reads until a report `id` comes (an acknowledgement: of report `of`),
++// handling the others as they come. False when none comes in time.
++bool wait_for(Remote& r, uint8_t id, uint8_t* out, int ms, uint8_t of = 0) {
++    auto until = Clock::now() + milliseconds(ms);
++    uint8_t buf[kReportMax];
++    for (;;) {
++        int left = (int)std::chrono::duration_cast<milliseconds>(until - Clock::now()).count();
++        if (left <= 0 || r.failed) return false;
++        int n = SDL_hid_read_timeout(r.dev, buf, sizeof buf, left);
++        if (n < 0) { r.failed = true; return false; }
++        if (n == 0) continue;
++        r.last_report = Clock::now();
++        if (buf[0] == id && (id != kAck || (n >= 4 && buf[3] == of))) {
++            std::memcpy(out, buf, (size_t)n);
++            return true;
++        }
++        handle(r, buf, n);
++    }
++}
++
++// up to 16 bytes into the Remote's registers (0xA4.. the extension's, 0xB0.. the camera's)
++bool write_regs(Remote& r, uint32_t addr, const uint8_t* data, uint8_t n) {
++    uint8_t rep[22] = {kWrite, 0x04, (uint8_t)(addr >> 16), (uint8_t)(addr >> 8), (uint8_t)addr, n};
++    std::memcpy(rep + 6, data, std::min<size_t>(n, 16));
++    if (!send(r, rep, sizeof rep)) return false;
++    uint8_t ack[kReportMax];
++    if (!wait_for(r, kAck, ack, 300, kWrite)) return false;
++    return ack[4] == 0;
++}
++bool write_reg(Remote& r, uint32_t addr, uint8_t value) { return write_regs(r, addr, &value, 1); }
++
++// n bytes of the EEPROM (regs false) or of the registers, in answers of 16
++bool read_mem(Remote& r, uint32_t addr, uint8_t* out, uint16_t n, bool regs) {
++    if (!send(r, {kRead, (uint8_t)(regs ? 0x04 : 0x00), (uint8_t)(addr >> 16), (uint8_t)(addr >> 8), (uint8_t)addr,
++                  (uint8_t)(n >> 8), (uint8_t)n}))
++        return false;
++    int got = 0;
++    while (got < n) {
++        uint8_t b[kReportMax];
++        if (!wait_for(r, kReadData, b, 300)) return false;
++        if (b[3] & 0x0F) return false;               // an error: no such memory
++        int size = (b[3] >> 4) + 1, off = ((b[4] << 8) | b[5]) - (int)(addr & 0xFFFF);
++        for (int i = 0; i < size; ++i)
++            if (off + i >= 0 && off + i < n) out[off + i] = b[6 + i];
++        got += size;
++    }
++    return true;
++}
++
++void ask_mode(Remote& r) {
++    send(r, {kMode, 0x04, kDataMode});               // continuous
++    r.mode_lost = false;
++    r.mode_asked = Clock::now();
++}
++
++// ---- reports in ----------------------------------------------------------------------------------
++float clampf(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
++
++// 10-bit counts into g along the raw axes, and into KPAD's frame
++void accel(const Axes& a, const int raw[3], float g[3]) {
++    for (int i = 0; i < 3; ++i) {
++        float unit = a.one[i] - a.zero[i];
++        g[i] = unit != 0 ? (raw[i] - a.zero[i]) / unit : 0;
++    }
++}
++void to_kpad(const float g[3], float out[3]) {
++    out[0] = g[0];                                   // the left reads up when rolled to the right
++    out[1] = -g[2];                                  // the face: -1 level
++    out[2] = g[1];                                   // the back reads up when pointed at the floor
++}
++void to_wpad(const float g[3], int16_t out[3], float unit) {
++    for (int i = 0; i < 3; ++i) out[i] = (int16_t)std::lround(clampf(kWpadZero + g[i] * unit, 0, 1023));
++}
++
++void remote_accel(Remote& r, const uint8_t* b) {     // b: the report, its buttons at 1 and 2, the counts at 3
++    const int raw[3] = {(b[3] << 2) | ((b[1] >> 5) & 3), (b[4] << 2) | ((b[2] >> 4) & 2), (b[5] << 2) | ((b[2] >> 5) & 2)};
++    float g[3];
++    accel(r.acc, raw, g);
++    to_kpad(g, r.st.acc);
++    to_wpad(g, r.st.acc_raw, kWpadUnit);
++    // the roll, while the Remote is near enough still and not pointed up or down
++    float kx = r.st.acc[0], ky = r.st.acc[1], m = std::sqrt(kx * kx + ky * ky + r.st.acc[2] * r.st.acc[2]);
++    if (m > 0.8f && m < 1.2f && kx * kx + ky * ky > 0.25f) {
++        float roll = std::atan2(kx, -ky), d = std::remainder(roll - r.roll, kTau);
++        r.roll += d * 0.5f;
++        r.roll = std::remainder(r.roll, kTau);
++    }
++    r.st.horizon[0] = std::cos(r.roll);
++    r.st.horizon[1] = std::sin(r.roll);
++}
++
++void nunchuk(Remote& r, const uint8_t* e) {          // its six bytes
++    if (!r.nunchuk) return;
++    for (int i = 0; i < 2; ++i) {
++        float v = e[i], d = v - r.stick_mid[i];
++        float span = d >= 0 ? r.stick_max[i] - r.stick_mid[i] : r.stick_mid[i] - r.stick_min[i];
++        float s = span > 0 ? clampf(d / span, -1, 1) : 0;
++        if (std::fabs(s) < 0.04f) s = 0;
++        (i == 0 ? r.st.sx : r.st.sy) = s;
++    }
++    const int raw[3] = {(e[2] << 2) | ((e[5] >> 2) & 3), (e[3] << 2) | ((e[5] >> 4) & 3), (e[4] << 2) | ((e[5] >> 6) & 3)};
++    float g[3];
++    accel(r.nacc, raw, g);
++    to_kpad(g, r.st.nacc);
++    to_wpad(g, r.st.nacc_raw, kWpadFsUnit);
++    if (!(e[5] & 0x01)) r.st.buttons |= 0x2000;      // Z (0: pressed), KPAD's bit
++    if (!(e[5] & 0x02)) r.st.buttons |= 0x4000;      // C
++}
++
++// the dots the camera sees, camera pixels
++struct Dot { float x, y; };
++int ir_basic(const uint8_t* p, Dot* dots) {          // ten bytes: two pairs of dots in five
++    int n = 0;
++    for (int k = 0; k < 2; ++k, p += 5) {
++        int x1 = p[0] | ((p[2] >> 4) & 3) << 8, y1 = p[1] | ((p[2] >> 6) & 3) << 8;
++        int x2 = p[3] | (p[2] & 3) << 8, y2 = p[4] | ((p[2] >> 2) & 3) << 8;
++        if (x1 < kNoDot && y1 < kNoDot) dots[n++] = {(float)x1, (float)y1};
++        if (x2 < kNoDot && y2 < kNoDot) dots[n++] = {(float)x2, (float)y2};
++    }
++    return n;
++}
++int ir_extended(const uint8_t* p, Dot* dots) {       // twelve bytes: three a dot
++    int n = 0;
++    for (int k = 0; k < 4; ++k, p += 3) {
++        int x = p[0] | ((p[2] >> 4) & 3) << 8, y = p[1] | ((p[2] >> 6) & 3) << 8;
++        if (x < kNoDot && y < kNoDot) dots[n++] = {(float)x, (float)y};
++    }
++    return n;
++}
++
++void pointer(Remote& r, const Dot* dots, int n) {
++    r.st.dots = std::min(n, 2);
++    if (n == 0) return;                              // the pointer stays where it was, not valid
++    float mx, my;
++    if (n >= 2) {
++        r.pair_x = dots[1].x - dots[0].x;
++        r.pair_y = dots[1].y - dots[0].y;
++        r.pair_known = true;
++        mx = (dots[0].x + dots[1].x) / 2;
++        my = (dots[0].y + dots[1].y) / 2;
++        float sep = std::sqrt(r.pair_x * r.pair_x + r.pair_y * r.pair_y);
++        if (sep > 1) r.st.dist = clampf(kBarWidth / (2 * std::tan(sep / kCamW * kCamFovX / 2)), 0.3f, 10.0f);
++    } else if (r.pair_known) {                       // the other dot where it was last: the nearer of the two guesses
++        float ax = dots[0].x + r.pair_x / 2, ay = dots[0].y + r.pair_y / 2;
++        float bx = dots[0].x - r.pair_x / 2, by = dots[0].y - r.pair_y / 2;
++        bool a = (ax - r.mid_x) * (ax - r.mid_x) + (ay - r.mid_y) * (ay - r.mid_y) <=
++                 (bx - r.mid_x) * (bx - r.mid_x) + (by - r.mid_y) * (by - r.mid_y);
++        mx = a ? ax : bx;
++        my = a ? ay : by;
++    } else {
++        mx = dots[0].x;
++        my = dots[0].y;
++    }
++    r.mid_x = mx;
++    r.mid_y = my;
++    // the room's frame: the camera turned with the Remote, so the offset is turned back
++    float dx = mx - kCamW / 2, dy = my - kCamH / 2, c = std::cos(r.roll), s = std::sin(r.roll);
++    float ux = dx * c - dy * s, uy = dx * s + dy * c;
++    r.st.x = clampf(ux / (kCamW / 2) * gain * flip_x, -2, 2);
++    r.st.y = clampf(uy / (kCamH / 2) * gain * flip_y, -2, 2);
++}
++
++void handle(Remote& r, const uint8_t* b, int n) {
++    if (n < 1) return;
++    uint8_t id = b[0];
++    if (log_reports && (id < 0x30 || id > 0x3F)) {
++        char hex[3 * kReportMax + 1] = {};
++        for (int i = 0; i < n && i < kReportMax; ++i) std::snprintf(hex + 3 * i, 4, "%02X ", b[i]);
++        rt_log("wiimote: channel %d: report %s", r.chan + 1, hex);
++    }
++    if (id == kStatus && n >= 7) {
++        bool ext = (b[3] & 0x02) != 0;
++        if (ext != r.ext) {
++            r.ext = ext;
++            r.nunchuk = false;
++            r.ext_pending = ext;
++            if (!ext) {
++                rt_log("wiimote: channel %d: the extension was taken out", r.chan + 1);
++                r.st.sx = r.st.sy = 0;
++            }
++        }
++        r.st.nunchuk = r.nunchuk;
++        r.st.battery = std::clamp((b[6] + 0x31) / 0x32, 0, 4);
++        r.mode_lost = true;                          // a status report stops the data reports
++        publish(r);
++        return;
++    }
++    if (id < 0x30 || id > 0x3F || n < 3) return;
++    // the buttons: KPAD's bits are the report's two bytes the other way round
++    r.st.buttons = (uint32_t)((b[2] & 0x9F) << 8 | (b[1] & 0x1F));
++    const bool acc = id == 0x31 || id == 0x33 || id == 0x35 || id == 0x37;
++    int ext_at = id == 0x32 || id == 0x34 ? 3 : id == 0x35 ? 6 : id == 0x36 ? 13 : id == 0x37 ? 16 : 0;
++    if (acc && n >= 6) remote_accel(r, b);
++    Dot dots[4];
++    if (id == 0x37 && n >= 16) pointer(r, dots, ir_basic(b + 6, dots));
++    else if (id == 0x36 && n >= 13) pointer(r, dots, ir_basic(b + 3, dots));
++    else if (id == 0x33 && n >= 18) pointer(r, dots, ir_extended(b + 6, dots));
++    else r.st.dots = 0;
++    if (ext_at && n >= ext_at + 6) nunchuk(r, b + ext_at);
++    publish(r);
++    // someone else set the mode (hid-wiimote): ours again, once a second at most
++    if (id != kDataMode && Clock::now() - r.mode_asked > milliseconds(1000)) r.mode_lost = true;
++}
++
++// ---- setting up ------------------------------------------------------------------------------------
++void read_calibration(Remote& r) {
++    uint8_t c[10];
++    if (!read_mem(r, kCalibration, c, sizeof c, false)) { rt_log("wiimote: channel %d: no calibration read, a typical Remote's", r.chan + 1); return; }
++    Axes a;
++    a.zero[0] = (float)(c[0] << 2 | (c[3] >> 4 & 3)); a.zero[1] = (float)(c[1] << 2 | (c[3] >> 2 & 3)); a.zero[2] = (float)(c[2] << 2 | (c[3] & 3));
++    a.one[0] = (float)(c[4] << 2 | (c[7] >> 4 & 3)); a.one[1] = (float)(c[5] << 2 | (c[7] >> 2 & 3)); a.one[2] = (float)(c[6] << 2 | (c[7] & 3));
++    for (int i = 0; i < 3; ++i)
++        if (a.one[i] - a.zero[i] < 40 || a.one[i] - a.zero[i] > 200) { rt_log("wiimote: channel %d: the calibration doesn't look right, a typical Remote's", r.chan + 1); return; }
++    r.acc = a;
++}
++
++void setup_ir(Remote& r) {
++    bool ok = send(r, {kIr, 0x04}) && send(r, {kIr2, 0x04}) && write_reg(r, kIrEnable, 0x08) &&
++              write_regs(r, kIrBlock1, kIrSens1, sizeof kIrSens1) && write_regs(r, kIrBlock2, kIrSens2, sizeof kIrSens2) &&
++              write_reg(r, kIrMode, 0x01) && write_reg(r, kIrEnable, 0x08);
++    if (!ok) rt_log("wiimote: channel %d: the IR camera didn't take its setup: no pointer", r.chan + 1);
++}
++
++void setup_extension(Remote& r) {
++    r.ext_pending = false;
++    r.nunchuk = false;
++    uint8_t id[6] = {};
++    if (!write_reg(r, kExtInit1, 0x55) || !write_reg(r, kExtInit2, 0x00) || !read_mem(r, kExtId, id, sizeof id, true)) {
++        rt_log("wiimote: channel %d: the extension didn't answer", r.chan + 1);
++        r.mode_lost = true;
++        return;
++    }
++    if (id[2] != 0xA4 || id[3] != 0x20 || id[4] != 0x00 || id[5] != 0x00) {
++        rt_log("wiimote: channel %d: an extension that isn't a Nunchuk (id %02X%02X%02X%02X%02X%02X): left out", r.chan + 1, id[0], id[1], id[2], id[3], id[4], id[5]);
++        r.mode_lost = true;
++        return;
++    }
++    uint8_t c[16] = {};
++    if (read_mem(r, kExtCalibration, c, sizeof c, true)) {
++        Axes a;
++        for (int i = 0; i < 3; ++i) { a.zero[i] = (float)(c[i] << 2); a.one[i] = (float)(c[4 + i] << 2); }
++        bool acc_ok = true;
++        for (int i = 0; i < 3; ++i) acc_ok &= a.one[i] - a.zero[i] > 80 && a.one[i] - a.zero[i] < 400;
++        if (acc_ok) r.nacc = a;
++        // the stick: x max, min, centre, then y's
++        bool stick_ok = true;
++        for (int i = 0; i < 2; ++i) {
++            float hi = c[8 + 3 * i], lo = c[9 + 3 * i], mid = c[10 + 3 * i];
++            stick_ok &= mid > 64 && mid < 192 && hi > mid + 40 && lo < mid - 40;
++        }
++        if (stick_ok)
++            for (int i = 0; i < 2; ++i) { r.stick_max[i] = c[8 + 3 * i]; r.stick_min[i] = c[9 + 3 * i]; r.stick_mid[i] = c[10 + 3 * i]; }
++        if (!acc_ok || !stick_ok) rt_log("wiimote: channel %d: the Nunchuk's calibration doesn't look right, a typical one's", r.chan + 1);
++    }
++    r.nunchuk = true;
++    r.st.nunchuk = true;
++    r.mode_lost = true;
++    publish(r);
++    rt_log("wiimote: channel %d: a Nunchuk plugged in", r.chan + 1);
++}
++
++void setup(Remote& r) {
++    send(r, {kLeds, (uint8_t)(0x10 << r.chan)});
++    read_calibration(r);
++    setup_ir(r);
++    uint8_t st[kReportMax];
++    if (send(r, {kStatusAsk, 0x00}) && wait_for(r, kStatus, st, 500)) handle(r, st, 7);
++    r.status_asked = Clock::now();
++    if (r.ext_pending) setup_extension(r);
++    ask_mode(r);
++    r.st.connected = true;
++    publish(r);
++}
++
++// ---- finding them ----------------------------------------------------------------------------------
++std::vector<Remote*> remotes;
++
++int free_channel() {
++    for (int c = 0; c < 4; ++c)
++        if (std::none_of(remotes.begin(), remotes.end(), [&](const Remote* r) { return r->chan == c; })) return c;
++    return -1;
++}
++
++// what the host has of Nintendo's, logged whenever it changes: a Remote that isn't found is told apart
++// from one that is found and can't be opened or set up
++void say_found(SDL_hid_device_info* list) {
++    static std::string said = "-";
++    std::string now;
++    for (SDL_hid_device_info* d = list; d; d = d->next) {
++        char line[96];
++        std::snprintf(line, sizeof line, " %04X:%04X (bus %d, usage %04X:%04X)", d->vendor_id, d->product_id, (int)d->bus_type, d->usage_page, d->usage);
++        now += line;
++    }
++    if (now == said) return;
++    said = now;
++    rt_log("wiimote: Nintendo's HID devices:%s", now.empty() ? " none (a Remote has to be paired and connected: its LEDs blinking)" : now.c_str());
++}
++
++void find() {
++    SDL_hid_device_info* list = SDL_hid_enumerate(kNintendo, 0);
++    say_found(list);
++    for (SDL_hid_device_info* d = list; d; d = d->next) {
++        if (d->product_id != kRemote && d->product_id != kRemoteTR) continue;
++        if (!d->path || std::any_of(remotes.begin(), remotes.end(), [&](const Remote* r) { return r->path == d->path; })) continue;
++        int chan = free_channel();
++        if (chan < 0) { rt_log("wiimote: a fifth Wii Remote: no channel for it"); break; }
++        SDL_hid_device* dev = SDL_hid_open_path(d->path);
++        if (!dev) {
++            static bool said = false;
++            if (!said) rt_log("wiimote: a Wii Remote that can't be opened (%s)%s", SDL_GetError(),
++#ifdef __linux__
++                              ": on Linux its hidraw device has to be the user's (port/linux/README.txt)"
++#else
++                              ""
++#endif
++            );
++            said = true;
++            continue;
++        }
++        auto* r = new Remote;
++        r->dev = dev;
++        r->path = d->path;
++        r->chan = chan;
++        r->last_report = Clock::now();
++        remotes.push_back(r);
++        rt_log("wiimote: a Wii Remote%s on channel %d", d->product_id == kRemoteTR ? " Plus" : "", chan + 1);
++        setup(*r);
++        if (r->failed) rt_log("wiimote: channel %d: the Remote stopped answering while it was set up", chan + 1);
++    }
++    SDL_hid_free_enumeration(list);
++}
++
++void drop(Remote* r) {
++    rt_log("wiimote: the Wii Remote on channel %d is gone", r->chan + 1);
++    SDL_hid_close(r->dev);
++    {
++        std::lock_guard<std::mutex> lk(slots_mx);
++        slots[r->chan] = RemoteState{};
++    }
++    remotes.erase(std::find(remotes.begin(), remotes.end(), r));
++    delete r;
++}
++
++void run() {
++    // SDL hands out only the HID devices that call themselves a joystick or a gamepad unless told
++    // otherwise, and a Remote over Bluetooth needn't (an environment that says otherwise wins)
++    SDL_SetHintWithPriority(SDL_HINT_HIDAPI_ENUMERATE_ONLY_CONTROLLERS, "0", SDL_HINT_DEFAULT);
++    if (SDL_hid_init() != 0) { rt_log("wiimote: no HID: %s", SDL_GetError()); return; }
++    rt_log("wiimote: looking for Wii Remotes (WIIKIT_REMOTES=0: not)");
++    Uint32 changes = SDL_hid_device_change_count() - 1;
++    auto looked = Clock::now() - std::chrono::seconds(10);
++    while (!stop) {
++        auto now = Clock::now();
++        Uint32 count = SDL_hid_device_change_count();
++        if (count != changes || now - looked > std::chrono::seconds(5)) {
++            changes = count;
++            looked = now;
++            find();
++        }
++        for (size_t i = 0; i < remotes.size();) {
++            Remote& r = *remotes[i];
++            uint8_t b[kReportMax];
++            int n;
++            while (!r.failed && (n = SDL_hid_read_timeout(r.dev, b, sizeof b, 0)) != 0) {
++                if (n < 0) { r.failed = true; break; }
++                r.last_report = Clock::now();
++                handle(r, b, n);
++            }
++            bool want = rumble_want[r.chan];
++            if (!r.failed && want != r.rumble) { r.rumble = want; send(r, {kRumble, 0x00}); }
++            if (!r.failed && r.ext_pending) setup_extension(r);
++            if (!r.failed && r.mode_lost) ask_mode(r);
++            // the battery, once a minute; a Remote silent for a while is asked, and given up on later
++            auto since = Clock::now() - r.last_report;
++            if (!r.failed && (Clock::now() - r.status_asked > std::chrono::seconds(60) ||
++                              (since > std::chrono::seconds(2) && Clock::now() - r.status_asked > std::chrono::seconds(2)))) {
++                send(r, {kStatusAsk, 0x00});
++                r.status_asked = Clock::now();
++            }
++            if (r.failed || since > std::chrono::seconds(8)) { drop(&r); continue; }
++            ++i;
++        }
++        std::this_thread::sleep_for(milliseconds(remotes.empty() ? 50 : 2));
++    }
++    for (Remote* r : remotes) {                      // the motors off, the Remotes left as they were
++        r->rumble = false;
++        send(*r, {kRumble, 0x00});
++        SDL_hid_close(r->dev);
++    }
++}
++
++bool enabled() {
++    const char* e = std::getenv("WIIKIT_REMOTES");
++    return !e || std::atoi(e) != 0;
++}
++
++}  // namespace
++
++bool remote_enabled() { return enabled(); }
++
++void remote_start() {
++    if (!enabled() || worker.joinable()) return;
++    if (const char* g = std::getenv("WIIKIT_REMOTE_GAIN")) gain = clampf((float)std::atof(g), 0.1f, 10.0f);
++    if (const char* f = std::getenv("WIIKIT_REMOTE_FLIP_X")) flip_x = std::atoi(f) ? -1.0f : 1.0f;
++    if (const char* f = std::getenv("WIIKIT_REMOTE_FLIP_Y")) flip_y = std::atoi(f) ? -1.0f : 1.0f;
++    log_reports = std::getenv("WIIKIT_REMOTE_LOG") != nullptr;
++    worker = std::thread(run);
++    std::atexit([] {
++        stop = true;
++        if (worker.joinable()) worker.join();
++    });
++}
++
++bool remote_state(int chan, RemoteState& s) {
++    if (chan < 0 || chan >= 4) return false;
++    std::lock_guard<std::mutex> lk(slots_mx);
++    s = slots[chan];
++    return s.connected;
++}
++
++void remote_rumble(int chan, bool on) {
++    if (chan >= 0 && chan < 4) rumble_want[chan] = on && rumble_allowed;
++}
++
++bool remote_rumble_enabled() { return rumble_allowed; }
++
++void remote_set_rumble_enabled(bool on) {
++    rumble_allowed = on;
++    if (!on)                                          // a rumble going on stops now (the thread sees it)
++        for (auto& w : rumble_want) w = false;
++}
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
-index 7e95621..4882e1c 100644
+index 7e95621..5a0fd62 100644
 --- a/runtime/wpad.cpp
 +++ b/runtime/wpad.cpp
 @@ -18,6 +18,11 @@
@@ -9325,10 +9951,25 @@ index 7e95621..4882e1c 100644
  bool motor_enabled = true;                          // SYSCONF's BT.MOT: rumble on, as a console ships
  
  void ret(PPCContext& c, uint32_t v) { c.r[3] = v; }
-@@ -62,14 +70,28 @@ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u);
- // wherever video.cpp has a Classic Controller.
+@@ -59,17 +67,43 @@ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u);
+ 
+ // ---- what each channel holds ------------------------------------------------------------------
+ // A Remote on channel 0 always; with the Classic, a Remote holding one
+-// wherever video.cpp has a Classic Controller.
++// wherever video.cpp has a Classic Controller. A real Remote (wiimote.cpp)
++// takes the place of what a channel would hold: the game finds a Remote
++// there, with a Nunchuk when one is plugged into it, whatever it plays with.
++bool real(uint32_t chan, RemoteState* s = nullptr) {
++    RemoteState r;
++    if (chan >= 4 || !video_remote((int)chan, r)) return false;
++    if (s) *s = r;
++    return true;
++}
++bool any_real() { return real(0) || real(1) || real(2) || real(3); }
  // What a present channel's Remote holds.
  uint32_t device(uint32_t chan) {
++    RemoteState r;
++    if (real(chan, &r)) return r.nunchuk ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
 +    if (chan == 0 && remote_chan0) return WPAD_DEV_FREESTYLE;
      return classic_game ? WPAD_DEV_CLASSIC : nunchuk_game && chan == 0 ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
  }
@@ -9350,11 +9991,12 @@ index 7e95621..4882e1c 100644
  bool present(uint32_t chan) {
      if (chan >= 4) return false;
 +    if (presence) return presence(chan);
++    if (real(chan)) return true;
 +    if (chan == 0 && remote_chan0) return true;
      if (!classic_game) return chan == 0;
      return video_classic((int)chan).connected;
  }
-@@ -79,6 +101,7 @@ struct Channel {
+@@ -79,6 +113,7 @@ struct Channel {
      uint32_t kpad_connect_cb = 0, wpad_connect_cb = 0, extension_cb = 0;
      uint64_t since = 0;                              // the time base when a connect callback was registered
      bool told = false, told_present = false;         // what the game was last told
@@ -9362,12 +10004,12 @@ index 7e95621..4882e1c 100644
  };
  Channel chans[4];
  constexpr uint64_t kSettle = 243000000 / 4 / 5;      // 0.2 s of the time base
-@@ -107,17 +130,26 @@ void deliver(const PPCContext& c) {
+@@ -107,17 +142,28 @@ void deliver(const PPCContext& c) {
      delivering = true;
      for (int i = 0; i < ndone; ++i) call(c, done[i].cb, done[i].chan, (uint32_t)done[i].result);
      ndone = 0;
 -    if (!classic_game && !nunchuk_game) { delivering = false; return; }
-+    if (!classic_game && !nunchuk_game && !remote_chan0) { delivering = false; return; }
++    if (!classic_game && !nunchuk_game && !remote_chan0 && !any_real()) { delivering = false; return; }
      uint64_t now = os_tb_now();
      for (uint32_t i = 0; i < 4; ++i) {
          Channel& ch = chans[i];
@@ -9376,11 +10018,13 @@ index 7e95621..4882e1c 100644
          bool here = present(i);
 -        if (ch.told && ch.told_present == here) continue;
 +        if (ch.told && ch.told_present == here) {
-+            // the extension swapped on a Remote that stays (wpad_set_remote)
-+            if (here && ch.told_device != device(i) && ch.extension_cb) {
++            // what a Remote that stays holds changed: wpad_set_remote, a real Remote came or
++            // went, or its Nunchuk
++            if (here && ch.told_device != device(i)) {
 +                ch.told_device = device(i);
-+                rt_log("wpad: channel %u now holds %s", i + 1, ch.told_device == WPAD_DEV_CLASSIC ? "a Classic Controller" : "a Nunchuk");
-+                call(c, ch.extension_cb, i, ch.told_device);
++                rt_log("wpad: channel %u now holds %s", i + 1, ch.told_device == WPAD_DEV_CLASSIC ? "a Classic Controller"
++                                                         : ch.told_device == WPAD_DEV_FREESTYLE ? "a Nunchuk" : "a Remote alone");
++                if (ch.extension_cb) call(c, ch.extension_cb, i, ch.told_device);
 +            }
 +            continue;
 +        }
@@ -9391,66 +10035,177 @@ index 7e95621..4882e1c 100644
          int32_t reason = here ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER;
          rt_log("wpad: channel %u %s", i + 1, !here ? "disconnected" : device(i) == WPAD_DEV_CLASSIC ? "connected, a Classic Controller attached"
                                                : device(i) == WPAD_DEV_FREESTYLE ? "connected, a Nunchuk attached" : "connected");
-@@ -151,7 +183,7 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
+@@ -151,9 +197,16 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
      ret(c, here ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);
  }
  
 -struct Prev { uint32_t hold = 0, cl_hold = 0; float x = 0, y = 0; float acc[3] = {0, -1, 0}; bool swing = false; };
-+struct Prev { uint32_t hold = 0, cl_hold = 0; float x = 0, y = 0; float acc[3] = {0, -1, 0}; bool swing = false, fs_swing = false; };
++struct Prev {
++    uint32_t hold = 0, cl_hold = 0;
++    float x = 0, y = 0, acc[3] = {0, -1, 0}, nacc[3] = {0, -1, 0}, horizon[2] = {1, 0}, dist = 2;
++    bool swing = false, fs_swing = false;
++};
  Prev prev[4];
  
++float length(const float* v, int n) { float a = 0; for (int i = 0; i < n; ++i) a += v[i] * v[i]; return std::sqrt(a); }
++float apart(const float* a, const float* b, int n) { float d = 0; for (int i = 0; i < n; ++i) d += (a[i] - b[i]) * (a[i] - b[i]); return std::sqrt(d); }
++
  // KPADRead(chan, KPADStatus* samples, len): one sample, newest first.
-@@ -163,13 +195,15 @@ void hle_KPADRead(PPCContext& c) {
+ // KPADReadEx(chan, samples, len, s32* err) is the same with an error out.
+ void hle_KPADRead(PPCContext& c) {
+@@ -161,49 +214,86 @@ void hle_KPADRead(PPCContext& c) {
+     uint32_t chan = c.r[3], s = c.r[4], len = c.r[5];
+     if (!present(chan) || !s || !len) { ret(c, 0); return; }
      Prev& pv = prev[chan];
-     // the Remote: the host's on channel 0; one that holds a Classic
-     // Controller points nowhere and has no button pressed
+-    // the Remote: the host's on channel 0; one that holds a Classic
+-    // Controller points nowhere and has no button pressed
 -    PadState p = chan == 0 && !classic_game ? video_pad() : PadState{};
-+    PadState p = remote_pad(chan);
-     for (uint32_t i = 0; i < kpad_status_size; i += 4) st32(s + i, 0);
-     st32(s + 0x00, p.buttons);                        // hold
-     st32(s + 0x04, p.buttons & ~pv.hold);             // trig
-     st32(s + 0x08, pv.hold & ~p.buttons);             // release
-     pv.hold = p.buttons;
+-    for (uint32_t i = 0; i < kpad_status_size; i += 4) st32(s + i, 0);
+-    st32(s + 0x00, p.buttons);                        // hold
+-    st32(s + 0x04, p.buttons & ~pv.hold);             // trig
+-    st32(s + 0x08, pv.hold & ~p.buttons);             // release
+-    pv.hold = p.buttons;
++    // the Remote: a real one, else the host's on channel 0 (through the port's
++    // filter); one that holds a Classic Controller points nowhere and has no
++    // button pressed
++    RemoteState r;
++    const bool is_real = real(chan, &r);
++    PadState p = is_real ? PadState{} : remote_pad(chan);
++    uint32_t buttons = is_real ? r.buttons : p.buttons;
      float acc[3] = {0, -1, 0};                        // gravity, the Remote level
-+    float roll = roll_of ? roll_of((int)chan) : 0.0f; // turned about its length: gravity goes across
-+    if (roll != 0) { acc[0] = -std::sin(roll); acc[1] = -std::cos(roll); }
-     if (p.tilt) { acc[1] = 0; acc[2] = (float)p.tilt; p.pointer = false; }   // raised: along its length
-     if (p.shake) acc[0] = (pv.swing = !pv.swing) ? 2.0f : -2.0f;
-     float d2 = 0, a2 = 0;
-@@ -197,13 +231,17 @@ void hle_KPADRead(PPCContext& c) {
+-    if (p.tilt) { acc[1] = 0; acc[2] = (float)p.tilt; p.pointer = false; }   // raised: along its length
+-    if (p.shake) acc[0] = (pv.swing = !pv.swing) ? 2.0f : -2.0f;
+-    float d2 = 0, a2 = 0;
+-    for (int i = 0; i < 3; ++i) {
+-        stf(s + 0x0C + 4 * i, acc[i]);                // acc
+-        d2 += (acc[i] - pv.acc[i]) * (acc[i] - pv.acc[i]);
+-        a2 += acc[i] * acc[i];
+-        pv.acc[i] = acc[i];
++    float roll = 0;                                   // the host's Remote turned about its length (a real one's is in its acc)
++    bool pointing = p.pointer;
++    float x = p.x, y = p.y, horizon[2] = {1, 0}, dist = 2;
++    int dots = p.pointer ? 2 : 0;
++    if (is_real) {
++        std::copy(r.acc, r.acc + 3, acc);
++        pointing = r.dots > 0;
++        dots = r.dots;
++        x = r.x;
++        y = r.y;
++        horizon[0] = r.horizon[0];
++        horizon[1] = r.horizon[1];
++        dist = r.dist;
++    } else {
++        roll = roll_of ? roll_of((int)chan) : 0.0f;   // gravity goes across
++        if (roll != 0) { acc[0] = -std::sin(roll); acc[1] = -std::cos(roll); }
++        if (p.tilt) { acc[1] = 0; acc[2] = (float)p.tilt; pointing = false; dots = 0; }   // raised: along its length
++        if (p.shake) acc[0] = (pv.swing = !pv.swing) ? 2.0f : -2.0f;
+     }
+-    stf(s + 0x18, std::sqrt(a2));                     // acc_value
+-    stf(s + 0x1C, std::sqrt(d2));                     // acc_speed
+-    float x = p.pointer ? p.x : pv.x, y = p.pointer ? p.y : pv.y;
++    if (!pointing) { x = pv.x; y = pv.y; }
++    for (uint32_t i = 0; i < kpad_status_size; i += 4) st32(s + i, 0);
++    st32(s + 0x00, buttons);                          // hold
++    st32(s + 0x04, buttons & ~pv.hold);               // trig
++    st32(s + 0x08, pv.hold & ~buttons);               // release
++    pv.hold = buttons;
++    for (int i = 0; i < 3; ++i) stf(s + 0x0C + 4 * i, acc[i]);   // acc
++    stf(s + 0x18, length(acc, 3));                    // acc_value
++    stf(s + 0x1C, apart(acc, pv.acc, 3));             // acc_speed
++    std::copy(acc, acc + 3, pv.acc);
++    const float vec[2] = {x - pv.x, y - pv.y};
+     stf(s + 0x20, x);                                 // pos
+     stf(s + 0x24, y);
+-    stf(s + 0x28, x - pv.x);                          // vec
+-    stf(s + 0x2C, y - pv.y);
++    stf(s + 0x28, vec[0]);                            // vec
++    stf(s + 0x2C, vec[1]);
++    stf(s + 0x30, length(vec, 2));                    // speed
+     pv.x = x;
+     pv.y = y;
+-    stf(s + 0x34, 1.0f);                              // horizon: level
+-    stf(s + 0x48, 2.0f);                              // dist: two metres from the sensor bar
++    stf(s + 0x34, horizon[0]);                        // horizon: (1, 0) level
++    stf(s + 0x38, horizon[1]);
++    stf(s + 0x3C, horizon[0] - pv.horizon[0]);        // hori_vec
++    stf(s + 0x40, horizon[1] - pv.horizon[1]);
++    stf(s + 0x44, apart(horizon, pv.horizon, 2));     // hori_speed
++    std::copy(horizon, horizon + 2, pv.horizon);
++    stf(s + 0x48, dist);                              // dist: metres from the sensor bar
++    stf(s + 0x4C, dist - pv.dist);                    // dist_vec
++    stf(s + 0x50, std::fabs(dist - pv.dist));         // dist_speed
++    pv.dist = dist;
+     stf(s + 0x54, acc[0]);                            // acc_vertical
+     stf(s + 0x58, acc[1]);
+     uint32_t dev = device(chan);
+     st8(s + 0x5C, (uint8_t)dev);                      // dev_type
      st8(s + 0x5D, 0);                                 // wpad_err: none
-     st8(s + 0x5E, p.pointer ? 2 : 0);                 // dpd_valid_fg: both sensor-bar points seen
+-    st8(s + 0x5E, p.pointer ? 2 : 0);                 // dpd_valid_fg: both sensor-bar points seen
++    st8(s + 0x5E, (uint8_t)dots);                     // dpd_valid_fg: 2 both sensor-bar points seen, 1 one
      st8(s + 0x5F, format(dev));                       // data_format
 -    if (dev == WPAD_DEV_FREESTYLE) {                  // ex_status.fs: the stick, the Nunchuk held still
-+    if (dev == WPAD_DEV_FREESTYLE) {                  // ex_status.fs: the stick, the Nunchuk held still or shaken
-         stf(s + 0x60, p.sx);
-         stf(s + 0x64, p.sy);
+-        stf(s + 0x60, p.sx);
+-        stf(s + 0x64, p.sy);
 -        stf(s + 0x6C, -1.0f);                         // acc: gravity along -y
 -        stf(s + 0x74, 1.0f);                          // acc_value; acc_speed 0
-+        float fx = -std::sin(roll) + (p.fs_shake ? ((pv.fs_swing = !pv.fs_swing) ? 2.0f : -2.0f) : 0.0f);
-+        float fy = -std::cos(roll);                   // acc: gravity along -y, turned with the Remote
-+        stf(s + 0x68, fx);
-+        stf(s + 0x6C, fy);
-+        stf(s + 0x74, std::sqrt(fy * fy + fx * fx));  // acc_value
-+        stf(s + 0x78, p.fs_shake ? 4.0f : 0.0f);      // acc_speed: a full swing
++    if (dev == WPAD_DEV_FREESTYLE) {                  // ex_status.fs: the stick, the Nunchuk (the host's held still or shaken)
++        float nacc[3] = {0, -1, 0}, nspeed;
++        if (is_real) {
++            std::copy(r.nacc, r.nacc + 3, nacc);
++            nspeed = apart(nacc, pv.nacc, 3);
++        } else {                                      // gravity along -y, turned with the Remote
++            nacc[0] = -std::sin(roll) + (p.fs_shake ? ((pv.fs_swing = !pv.fs_swing) ? 2.0f : -2.0f) : 0.0f);
++            nacc[1] = -std::cos(roll);
++            nspeed = p.fs_shake ? 4.0f : 0.0f;        // a full swing
++        }
++        stf(s + 0x60, is_real ? r.sx : p.sx);
++        stf(s + 0x64, is_real ? r.sy : p.sy);
++        for (int i = 0; i < 3; ++i) stf(s + 0x68 + 4 * i, nacc[i]);   // acc
++        stf(s + 0x74, length(nacc, 3));               // acc_value
++        stf(s + 0x78, nspeed);                        // acc_speed
++        std::copy(nacc, nacc + 3, pv.nacc);
      }
 -    if (classic_game) {                               // ex_status.cl
 +    if (dev == WPAD_DEV_CLASSIC) {                    // ex_status.cl
          ClassicState k = video_classic((int)chan);
          if (classic_filter) classic_filter((int)chan, k);
          st32(s + 0x60, k.buttons);                    // hold, trig, release
-@@ -264,8 +302,8 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+@@ -264,9 +354,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
          st8(s + 0x29, (uint8_t)WPAD_ERR_NO_CONTROLLER);
          return dev;
      }
 -    PadState p = chan == 0 && !classic_game ? video_pad() : PadState{};
 -    if (chan == 0 && !classic_game) st16(s + 0x00, (uint16_t)p.buttons);
+     st8(s + 0x28, (uint8_t)dev);                      // dev, err: none
++    RemoteState r;
++    if (real(chan, &r)) {                             // button, accX, Y, Z (s16); the Nunchuk's, its stick
++        st16(s + 0x00, (uint16_t)(r.buttons & 0x9F1F));
++        for (int i = 0; i < 3; ++i) st16(s + 0x02 + 2 * i, (uint16_t)r.acc_raw[i]);
++        if (dev == WPAD_DEV_FREESTYLE) {
++            for (int i = 0; i < 3; ++i) st16(s + 0x2A + 2 * i, (uint16_t)r.nacc_raw[i]);
++            st8(s + 0x30, (uint8_t)(int8_t)std::lround(r.sx * 100.0f));
++            st8(s + 0x31, (uint8_t)(int8_t)std::lround(r.sy * 100.0f));
++            // WPAD's FS button bits are the Remote's with C and Z at 0x4000 and 0x2000, as KPAD's
++            st16(s + 0x00, (uint16_t)(r.buttons & 0xFFFF));
++        }
++        return dev;
++    }
 +    PadState p = remote_pad(chan);
 +    st16(s + 0x00, (uint16_t)p.buttons);
-     st8(s + 0x28, (uint8_t)dev);                      // dev, err: none
      if (dev == WPAD_DEV_FREESTYLE) {                  // fsAccX, Y, Z (s16), fsStickX, Y (s8): held still
          st16(s + 0x2A, 512);
-@@ -370,6 +408,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
+         st16(s + 0x2C, (uint16_t)(512 - kFsAcc1g));
+@@ -325,7 +428,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
+     st32(info + 0x08, device(chan) != WPAD_DEV_CORE);
+     st32(info + 0x0C, 0);
+     st32(info + 0x10, 0);
+-    st8(info + 0x14, 4);
++    RemoteState r;
++    st8(info + 0x14, real(chan, &r) ? (uint8_t)r.battery : 4);
+     st8(info + 0x15, (uint8_t)(1u << chan));
+     st8(info + 0x16, 0);
+     st8(info + 0x17, 0);
+@@ -370,6 +474,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
  void wpad_set_classic(bool on) { classic_game = on; }
  void wpad_set_nunchuk(bool on) { nunchuk_game = on; }
  void wpad_set_classic_filter(WpadClassicFilter f) { classic_filter = f; }
@@ -9461,7 +10216,19 @@ index 7e95621..4882e1c 100644
  void wpad_filter_classic(int chan, ClassicState& s) { if (classic_filter) classic_filter(chan, s); }
  
  void wpad_install() {
-@@ -440,3 +482,16 @@ void wpad_install() {
+@@ -432,11 +540,26 @@ void wpad_install() {
+     ppc_hook("WPADIsDpdEnabled", [](PPCContext& c) { c.r[3] = c.r[3] < 4 && dpd_on[c.r[3]]; });
+     ppc_hook("WPADGetDpdSensitivity", [](PPCContext& c) { c.r[3] = 3; });   // SYSCONF's IR sensitivity, as shipped
+     // an accelerometer's 1 g in its own counts (x, y, z as s16), from the
+-    // Remote's calibration: a typical Remote's
++    // Remote's calibration: a typical Remote's (type 0), a typical Nunchuk's
++    // (type 1); a real one's counts are put on the same scale (wiimote.cpp)
+     ppc_hook("WPADGetAccGravityUnit", [](PPCContext& c) {   // (chan, type, WPADAcc*)
+-        if (c.r[5]) { st16(c.r[5], 104); st16(c.r[5] + 2, 104); st16(c.r[5] + 4, 104); }
++        uint16_t unit = c.r[4] == 1 ? 200 : 104;
++        if (c.r[5]) { st16(c.r[5], unit); st16(c.r[5] + 2, unit); st16(c.r[5] + 4, unit); }
+     });
+     ppc_hook("WPADSetDataFormat", hle_WPADSetDataFormat);
      ppc_hook("WPADGetLatestIndexInBuf", hle_WPADGetLatestIndexInBuf);
      ppc_hook("kpad_wpad_status", hle_kpad_wpad_status);
  }

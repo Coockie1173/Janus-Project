@@ -1,0 +1,6 @@
+# A Wii Remote paired over Bluetooth: its hidraw device belongs to whoever is sitting at the
+# machine (logind's uaccess), so the game can read it. Install once:
+#     sudo cp 52-wiimote.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# then switch the Remote off and on again (or pair it again).
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0306.*", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0330.*", TAG+="uaccess"

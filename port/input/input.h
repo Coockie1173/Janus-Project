@@ -46,6 +46,8 @@ void install_motion();
 void motion_frame(); //once a frame
 bool motion_controls(); //the remote and nunchuk, the mouse points
 void set_motion_controls(bool on);
+bool wii_remote_rumble(); //a real wii remote rumbles when the game asks
+void set_wii_remote_rumble(bool on);
 
 //lean.cpp
 void install_lean();
