@@ -14,6 +14,7 @@
 #include <iterator>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace ge
 {
@@ -123,10 +124,16 @@ void motion_frame()
 	video_confine_mouse(on && !overlay_open() && !lib_mouse_taken());
 }
 
+//a real wii remote's rumble (wiikit's wiimote.cpp), kept in the settings file (LAUNCH_REMOTERUMBLE)
+bool wii_remote_rumble() { return remote_rumble_enabled(); }
+void set_wii_remote_rumble(bool on) { remote_set_rumble_enabled(on); }
+
 void install_motion()
 {
 	g_trace = std::getenv("GE_TRACE") != nullptr;
 	if (const char* pOn = std::getenv("GE_MOTION")) g_motion = std::atoi(pOn) != 0;
+	const std::string rumble = saved_setting("GE_REMOTE_RUMBLE", "LAUNCH_REMOTERUMBLE");
+	if (!rumble.empty()) set_wii_remote_rumble(std::atoi(rumble.c_str()) != 0);
 	wpad_set_remote_filter(RemoteFilter);
 	motion_frame();
 }

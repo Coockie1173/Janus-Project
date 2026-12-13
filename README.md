@@ -128,6 +128,8 @@ The small (and redundant) settings window is gone, everything lives in the much 
 
 You'll need a 64-bit Windows or Linux, a CPU with AVX2 (roughly 2015 or newer, older Windows PCs take the `win64-old-cpu` zip) and a GPU with OpenGL 4.5. The `README.txt` in the zip has the controls and the rest.
 
+A real **Wii Remote** with its Nunchuk works too, the way it does on the Wii: the pointer aims, the stick moves, shakes and rumble included. Pair it over Bluetooth and the game picks it up by itself, also while it's running, as player 1 (a second one as player 2, and so on). You'll need a powered sensor bar. Pairing on Windows 11 and the rest are in [docs/WIIMOTE.md](docs/WIIMOTE.md).
+
 ## Something broke?
 Open an issue with your `run.log`, and on Linux the `report.txt` from the folder in `crashes/` (just that file, the rest is a memory dump of the game). Please mention the version too, it's at the bottom of the F1 menu and near the top of `run.log`. A crash on a build that's a week old might already be fixed!
 

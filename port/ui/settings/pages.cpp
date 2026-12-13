@@ -497,6 +497,7 @@ void build_pages() {
         set_aim_lock(false);
         set_mouse_invert(false);
         set_mouse_mode(0);
+        set_wii_remote_rumble(true);
         for (int i = 0; i < kTankActionCount; ++i) set_tank_source(i, i);
         Keys().set("Input", "Auto");
         g_keys.set("Face Buttons", "Position");
