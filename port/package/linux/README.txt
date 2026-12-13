@@ -51,6 +51,19 @@ In menus the left mouse button selects and the right one goes back
 
 A gamepad works as a Classic Controller: plug it in before starting.
 
+A Wii Remote works too, with its Nunchuk, the way it does on the Wii: the pointer aims, the
+Nunchuk's stick moves. Pair it in your desktop's Bluetooth settings (press the red sync
+button under the battery cover, or hold 1 and 2), then let its hidraw device be yours,
+once: sudo cp 52-wiimote.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+(and switch the Remote off and on). The game finds it by itself, also while it runs, and
+takes it as player 1 (a second Remote player 2...) in place of the keyboard and the
+gamepad. It needs a sensor bar in front of you that is switched on: a Wii's (with the Wii
+on), or a USB or battery one. run.log says what it found ("wiimote: ...").
+If the pointer goes the wrong way: WIIKIT_REMOTE_FLIP_X=0 (left and right)
+or WIIKIT_REMOTE_FLIP_Y=1 (up and down);
+too slow or too fast: WIIKIT_REMOTE_GAIN=1.5 (or 0.8). WIIKIT_REMOTES=0 leaves Remotes alone.
+No rumble: F1 > Control Settings > Wii Remote Rumble.
+
 F1 in the game opens its settings menu: the field of view, the frame rate, the mouse, the
 gamepad and the key bindings, changed while you play (a mission is paused
 first). It keeps them in settings.env and keys.txt.

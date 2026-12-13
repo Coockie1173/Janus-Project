@@ -41,7 +41,7 @@ cp port/package/licenses/stb_vorbis.txt port/package/licenses/dr_libs.txt "$S/li
 # the modpacks and audio packs folders are there, empty (README.md, Mods): the packs are downloads
 # of their own (tools/package_mods.sh), their zips go in these as they are
 mkdir -p "$S/modpacks" "$S/audiopacks"
-cp port/package/linux/README.txt "$S/"
+cp port/package/linux/README.txt port/package/linux/52-wiimote.rules "$S/"
 chmod 755 "$S/Janus-Project"
 printf 'The game goes here: start ./Janus-Project and pick your GoldenEye 007 (SJBE52) disc image.\nWhen it is done this folder holds sys/main.dol and files/. See README.txt.\n' > "$S/game/PUT YOUR DISC HERE.txt"
 (cd build/linux && zip -q -r -9 "../$NAME.zip" "$NAME")
