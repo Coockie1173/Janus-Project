@@ -29,8 +29,10 @@ Setting it up (once)
    under a minute from an .rvz or .iso, a few minutes from a .wia). The game
    starts when it's done. This is needed once.
 
-The first start takes a little longer and may stutter for a moment while the
-shaders are made; they are kept in the "shadercache" folder for next time.
+The shaders are made while the game boots and in its menus, not while you
+play: the first start takes a little longer, and a shader the game meets for
+the first time is drawn a slower way for a moment instead of stuttering. They
+are kept in the "shadercache" folder for next time.
 
 
 Playing
@@ -140,6 +142,7 @@ Where things are
                     pack's zip in audiopacks/ as it is, no unzipping
     run.log         the log of the last run
     shadercache\    compiled shaders; safe to delete
+    shaders\        the shaders this release knows of, made ahead at each start
     config\         Gecko codes, cheats, the server list, function names for the log
 
 

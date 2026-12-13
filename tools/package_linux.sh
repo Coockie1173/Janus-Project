@@ -41,6 +41,15 @@ cp port/package/licenses/stb_vorbis.txt port/package/licenses/dr_libs.txt "$S/li
 # the modpacks and audio packs folders are there, empty (README.md, Mods): the packs are downloads
 # of their own (tools/package_mods.sh), their zips go in these as they are
 mkdir -p "$S/modpacks" "$S/audiopacks"
+# the shaders this build's runs have drawn (the packager's shadercache: the code and the states
+# it was drawn in, no driver's binaries): a new install links and draws them while it boots
+if ls shadercache/src_*.glsl >/dev/null 2>&1; then
+    mkdir -p "$S/shaders"
+    cp shadercache/src_*.glsl "$S/shaders/"
+    [ -f shadercache/variants.txt ] && cp shadercache/variants.txt "$S/shaders/"
+else
+    echo "no shadercache/src_*.glsl: the package goes without shaders/ (a first start draws them as it meets them)"
+fi
 cp port/package/linux/README.txt port/package/linux/52-wiimote.rules "$S/"
 chmod 755 "$S/Janus-Project"
 printf 'The game goes here: start ./Janus-Project and pick your GoldenEye 007 (SJBE52) disc image.\nWhen it is done this folder holds sys/main.dol and files/. See README.txt.\n' > "$S/game/PUT YOUR DISC HERE.txt"

@@ -575,6 +575,9 @@ void cutscenes_frame()
 	if (plays != playing && plays >= 0) rt_log("cut: t %.3f level %08X a cutscene %s", ldf(kLevelTimer), ld32(kCurrentLevel), plays ? "plays" : "is over");
 	playing = plays;
 	g_fade_hidden = ld8(kPaused) != 0;
+	//the renderer draws its programs ahead (a driver's first draw of one can take 0.3 s) only out of
+	//play: no player (menus, loading) or paused
+	video_shader_warmup(now < 0 || g_fade_hidden);
 	if (g_holding && now >= 0)
 	{
 		if (g_hold_from < 0) g_hold_from = ldf(kLevelTimer);

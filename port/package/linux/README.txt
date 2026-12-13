@@ -30,8 +30,10 @@ Setting it up (once)
    starts when it's done. This is needed once. From a terminal:
    ./Janus-Project --extract GoldenEye.rvz
 
-The first start takes a little longer and may stutter for a moment while the
-shaders are made; they are kept in the "shadercache" folder for next time.
+The shaders are made while the game boots and in its menus, not while you
+play: the first start takes a little longer, and a shader the game meets for
+the first time is drawn a slower way for a moment instead of stuttering. They
+are kept in the "shadercache" folder for next time.
 
 
 Playing
@@ -142,6 +144,7 @@ Where things are
     run.log         the log of the last run
     crashes/        a folder for each crash or stall, with what the game was doing
     shadercache/    compiled shaders; safe to delete
+    shaders/        the shaders this release knows of, made ahead at each start
     config/         Gecko codes, cheats, the server list, function names for the log
     lib/            SDL3, used by the game
 
