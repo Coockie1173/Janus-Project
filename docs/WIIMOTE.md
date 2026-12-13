@@ -19,9 +19,11 @@ cd /mnt/c/temp && unzip -o ~/Janus-Project/build/Janus-Project-win64.zip   # kee
 
 Pairing through Settings > Bluetooth & devices > Add device doesn't work on Windows 11: the dialog asks for a PIN and won't take an empty one. (The PIN the Remote really wants is the PC's Bluetooth address as raw bytes, which can't be typed.) A Remote that shows up there as **"Not connected"** is paired but asleep, and the game can't see it.
 
-First remove the Remote from Bluetooth & devices if it's listed. Then use one of these:
+**In the game (easiest):** F1 > Control Settings > **Pair Wii Remote**, select it, then press the **red sync button** under the Remote's battery cover. It searches for about 30 seconds, forgets a stale pairing of the Remote by itself, and pairs it with the right PIN, the way Dolphin does it (`wiikit/runtime/wiipair.cpp`). The row shows how it's going, and `run.log` has the details on lines starting with `wiipair:`. If it says "Connected ... (not paired)", the Remote works until it switches off; pair it again later for a lasting pairing.
 
-**A. Windows's old pairing wizard**
+Without the game, first remove the Remote from Bluetooth & devices if it's listed. Then use one of these:
+
+**A. Windows's old pairing wizard** (it doesn't list a Remote Windows still remembers)
 1. Win+R, `DevicePairingWizard`, Enter.
 2. Press the **red sync button** under the Remote's battery cover.
 3. Pick "Nintendo RVL-CNT-01", Next.
@@ -49,7 +51,7 @@ Rumble can be turned off in F1 > Control Settings > **Wii Remote Rumble** (kept 
 
 | `run.log` says | Meaning |
 |---|---|
-| `Nintendo's HID devices: none` | Windows has no Remote connected right now (it's "Not connected" there). Pair it again (step 2). |
+| `Nintendo's HID devices: none` | Windows has no Remote connected right now (it's "Not connected" there). Pair it again (F1 > Control Settings > Pair Wii Remote). |
 | `a Wii Remote that can't be opened` | Another program has it, often Dolphin. Close it. |
 | `report XX couldn't be sent`, `stopped answering while it was set up` | The Remote doesn't take the way commands are sent. Some Remotes need Windows's other send method (Dolphin falls back to it); not done in the code yet. |
 | `the IR camera didn't take its setup`, or no pointer | No IR: check the sensor bar is powered and in front of the Remote. |

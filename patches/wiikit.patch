@@ -6430,7 +6430,7 @@ index 75fec5e..4839c02 100644
 +// depends on), registered once before the first state, in the same order every run
 +void rt_state_register(const char* name, std::function<void(StateIO&)> fn);
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
-index 1f97bc4..2912068 100644
+index 1f97bc4..a1d8af7 100644
 --- a/runtime/runtime.cmake
 +++ b/runtime/runtime.cmake
 @@ -11,9 +11,14 @@ add_library(wiikit_core OBJECT ${_rt}/core.cpp ${_rt}/mem.cpp ${_rt}/rso.cpp)
@@ -6438,7 +6438,7 @@ index 1f97bc4..2912068 100644
  add_library(wiikit_hw OBJECT ${_rt}/os.cpp ${_rt}/hw.cpp ${_rt}/gx.cpp ${_rt}/ios.cpp ${_rt}/sysconf.cpp
              ${_rt}/disc.cpp ${_rt}/boot.cpp ${_rt}/wpad.cpp ${_rt}/ax.cpp ${_rt}/audio.cpp
 -            ${_rt}/video.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp)
-+            ${_rt}/video.cpp ${_rt}/wiimote.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
++            ${_rt}/video.cpp ${_rt}/wiimote.cpp ${_rt}/wiipair.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
  find_package(SDL3 REQUIRED CONFIG)
  target_link_libraries(wiikit_hw PUBLIC SDL3::SDL3)
 +find_package(OpenSSL REQUIRED)                   # /dev/net/ssl (ios_net.h)
@@ -9077,7 +9077,7 @@ index 5726093..f212ea3 100644
      }
  }
 diff --git a/runtime/video.h b/runtime/video.h
-index ecfb499..7ab146e 100644
+index ecfb499..c97e234 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
 @@ -3,7 +3,7 @@
@@ -9192,7 +9192,7 @@ index ecfb499..7ab146e 100644
  PadState video_pad();
  // A Classic Controller on each of the four channels (for a game that plays
  // with one: wpad_set_classic). Gamepads (SDL's: XInput, DualShock and
-@@ -87,16 +128,118 @@ PadState video_pad();
+@@ -87,16 +128,126 @@ PadState video_pad();
  // the mouse buttons (the key file's [Classic Controller]), merged with its
  // pad: buttons OR'd, each stick from whichever source is deflected more.
  // Buttons are KPAD's Classic bits; sticks -1..1, y up; triggers 0..1.
@@ -9236,6 +9236,14 @@ index ecfb499..7ab146e 100644
 +// ships. Off stops a rumble that is going on. A pad's rumble stays as it is.
 +bool remote_rumble_enabled();
 +void remote_set_rumble_enabled(bool on);
++// Pairing a Remote with the host's Bluetooth (wiipair.cpp): on Windows, whose
++// own pairing can't give a Remote its PIN, remote_pair_start looks for about
++// 30 s for a Remote whose red sync button is pressed and pairs it; elsewhere
++// the desktop pairs it. remote_pair_status says how it is going, for a menu.
++bool remote_pair_supported();
++void remote_pair_start();
++bool remote_pair_running();
++std::string remote_pair_status();
  // Relative mouse, for a port that turns the mouse's motion into a stick or a
  // view: the cursor is captured while the window has the focus (released for
  // the pause box), and the motion is summed until taken.
@@ -9924,6 +9932,205 @@ index 0000000..62e74ad
 +    if (!on)                                          // a rumble going on stops now (the thread sees it)
 +        for (auto& w : rumble_want) w = false;
 +}
+diff --git a/runtime/wiipair.cpp b/runtime/wiipair.cpp
+new file mode 100644
+index 0000000..32ad9fa
+--- /dev/null
++++ b/runtime/wiipair.cpp
+@@ -0,0 +1,193 @@
++// wiikit runtime — pairing a Wii Remote with the host's Bluetooth.
++//
++// wiimote.cpp reads a Remote the host has connected; it doesn't pair one.
++// On Windows the system's own pairing can't do it properly: a Remote paired
++// with its red sync button wants the host's Bluetooth address as its PIN,
++// six raw bytes no dialog takes (Settings asks for one and won't go on
++// without it; the old wizard skips it, and doesn't list a Remote Windows
++// still remembers). Here, as Dolphin does it (Source/Core/Core/HW/
++// WiimoteReal/IOWin.cpp), through bthprops.cpl, loaded when first asked
++// for so a host without Bluetooth runs as before:
++//   - an inquiry of a couple of seconds, over and over for about 30 s,
++//     on each radio, for devices called "Nintendo RVL-CNT-01" (-TR too)
++//   - one Windows remembers but isn't connected is forgotten
++//     (BluetoothRemoveDevice): a stale pairing, the next inquiry finds the
++//     Remote again as new
++//   - a new one is authenticated with the radio's address as its PIN
++//     (the sync button's), then its HID service is enabled
++//     (BluetoothSetServiceState). Authenticated, the Remote remembers the
++//     host and a button press reconnects it later; if that fails the
++//     service is enabled anyway, which connects it until it switches off
++// Then Windows makes a HID device of it and wiimote.cpp picks it up.
++// Elsewhere (Linux: BlueZ pairs a Remote itself) there's nothing to do.
++#include "video.h"
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <mutex>
++#include <string>
++#include <thread>
++
++void rt_log(const char* fmt, ...);
++
++namespace {
++
++std::mutex status_mx;
++std::string status;                                  // what the menu shows
++std::atomic<bool> running{false};
++
++void say(const std::string& s, bool log = true) {
++    {
++        std::lock_guard<std::mutex> lk(status_mx);
++        status = s;
++    }
++    if (log) rt_log("wiipair: %s", s.c_str());
++}
++
++}  // namespace
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <bluetoothapis.h>
++#include <cwchar>
++
++namespace {
++
++// the HID service, Bluetooth's base UUID with 0x1124
++const GUID kHidService = {0x00001124, 0x0000, 0x1000, {0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB}};
++
++struct Bt {
++    decltype(&BluetoothFindFirstRadio) find_first_radio = nullptr;
++    decltype(&BluetoothFindNextRadio) find_next_radio = nullptr;
++    decltype(&BluetoothFindRadioClose) find_radio_close = nullptr;
++    decltype(&BluetoothGetRadioInfo) get_radio_info = nullptr;
++    decltype(&BluetoothFindFirstDevice) find_first_device = nullptr;
++    decltype(&BluetoothFindNextDevice) find_next_device = nullptr;
++    decltype(&BluetoothFindDeviceClose) find_device_close = nullptr;
++    decltype(&BluetoothRemoveDevice) remove_device = nullptr;
++    decltype(&BluetoothAuthenticateDevice) authenticate = nullptr;
++    decltype(&BluetoothSetServiceState) set_service_state = nullptr;
++    bool ok = false;
++};
++
++const Bt& bt() {
++    static Bt b = [] {
++        Bt t;
++        HMODULE m = LoadLibraryW(L"bthprops.cpl");
++        if (!m) return t;
++        auto get = [m](auto& f, const char* name) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(reinterpret_cast<void*>(GetProcAddress(m, name))); return f != nullptr; };
++        t.ok = get(t.find_first_radio, "BluetoothFindFirstRadio") && get(t.find_next_radio, "BluetoothFindNextRadio") &&
++               get(t.find_radio_close, "BluetoothFindRadioClose") && get(t.get_radio_info, "BluetoothGetRadioInfo") &&
++               get(t.find_first_device, "BluetoothFindFirstDevice") && get(t.find_next_device, "BluetoothFindNextDevice") &&
++               get(t.find_device_close, "BluetoothFindDeviceClose") && get(t.remove_device, "BluetoothRemoveDevice") &&
++               get(t.authenticate, "BluetoothAuthenticateDevice") && get(t.set_service_state, "BluetoothSetServiceState");
++        return t;
++    }();
++    return b;
++}
++
++bool is_remote(const BLUETOOTH_DEVICE_INFO& d) {
++    return std::wcsncmp(d.szName, L"Nintendo RVL-CNT-01", 19) == 0;   // and -TR
++}
++
++std::string addr_text(const BLUETOOTH_ADDRESS& a) {
++    char s[24];
++    std::snprintf(s, sizeof s, "%02X:%02X:%02X:%02X:%02X:%02X", a.rgBytes[5], a.rgBytes[4], a.rgBytes[3], a.rgBytes[2], a.rgBytes[1], a.rgBytes[0]);
++    return s;
++}
++
++// one inquiry on one radio: true once a Remote was paired
++bool pair_on(const Bt& b, HANDLE radio, int& seen) {
++    BLUETOOTH_RADIO_INFO info = {};
++    info.dwSize = sizeof info;
++    if (b.get_radio_info(radio, &info) != ERROR_SUCCESS) return false;
++    BLUETOOTH_DEVICE_SEARCH_PARAMS search = {};
++    search.dwSize = sizeof search;
++    search.fReturnAuthenticated = TRUE;
++    search.fReturnRemembered = TRUE;
++    search.fReturnUnknown = TRUE;
++    search.fReturnConnected = TRUE;
++    search.fIssueInquiry = TRUE;
++    search.cTimeoutMultiplier = 2;                   // 2.56 s
++    search.hRadio = radio;
++    BLUETOOTH_DEVICE_INFO dev = {};
++    dev.dwSize = sizeof dev;
++    bool paired = false;
++    HBLUETOOTH_DEVICE_FIND find = b.find_first_device(&search, &dev);
++    for (bool more = find != nullptr; more; more = b.find_next_device(find, &dev)) {
++        if (!is_remote(dev)) continue;
++        ++seen;
++        const std::string addr = addr_text(dev.Address);
++        if (dev.fConnected) { rt_log("wiipair: %s is connected already", addr.c_str()); continue; }
++        if (dev.fRemembered) {                       // a stale pairing: found again as new by the next inquiry
++            DWORD r = b.remove_device(&dev.Address);
++            rt_log("wiipair: %s was paired but isn't connected: forgotten (%lu)", addr.c_str(), (unsigned long)r);
++            continue;
++        }
++        say("Pairing " + addr + "...");
++        WCHAR pin[6];                                // the sync button's PIN: the radio's address, as stored
++        for (int i = 0; i < 6; ++i) pin[i] = info.address.rgBytes[i];
++        DWORD auth = b.authenticate(nullptr, radio, &dev, pin, 6);
++        rt_log("wiipair: %s authenticated: %s (%lu)", addr.c_str(), auth == ERROR_SUCCESS ? "yes" : "no", (unsigned long)auth);
++        DWORD svc = b.set_service_state(radio, &dev, &kHidService, BLUETOOTH_SERVICE_ENABLE);
++        if (svc != ERROR_SUCCESS) {
++            say("Pairing " + addr + " failed (" + std::to_string(svc) + "): press the red sync button again");
++            continue;
++        }
++        say(auth == ERROR_SUCCESS ? "Paired " + addr + ": a button reconnects it next time"
++                                  : "Connected " + addr + " until it switches off (not paired)");
++        paired = true;
++    }
++    if (find) b.find_device_close(find);
++    return paired;
++}
++
++void search() {
++    const Bt& b = bt();
++    if (!b.ok) { say("No Bluetooth on this PC"); running = false; return; }
++    say("Searching: press the red sync button under the battery cover");
++    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
++    bool paired = false, radio_seen = false;
++    int seen = 0;
++    while (!paired && std::chrono::steady_clock::now() < until) {
++        BLUETOOTH_FIND_RADIO_PARAMS params = {};
++        params.dwSize = sizeof params;
++        HANDLE radio = nullptr;
++        HBLUETOOTH_RADIO_FIND find = b.find_first_radio(&params, &radio);
++        for (bool more = find != nullptr; more && !paired; more = b.find_next_radio(find, &radio)) {
++            radio_seen = true;
++            paired = pair_on(b, radio, seen);
++            CloseHandle(radio);
++        }
++        if (find) b.find_radio_close(find);
++        if (!radio_seen) { say("No Bluetooth adapter found (is Bluetooth on?)"); running = false; return; }
++    }
++    if (!paired) say(seen ? "Found a Remote but couldn't pair it: try again" : "No Wii Remote found: press its red sync button, then try again");
++    running = false;
++}
++
++}  // namespace
++
++bool remote_pair_supported() { return true; }
++
++void remote_pair_start() {
++    if (running.exchange(true)) return;              // one search at a time
++    std::thread(search).detach();
++}
++
++#else
++
++bool remote_pair_supported() { return false; }
++
++void remote_pair_start() { say("Pair it in your desktop's Bluetooth settings", false); }
++
++#endif
++
++std::string remote_pair_status() {
++    std::lock_guard<std::mutex> lk(status_mx);
++    return status;
++}
++
++bool remote_pair_running() { return running; }
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
 index 7e95621..5a0fd62 100644
 --- a/runtime/wpad.cpp
