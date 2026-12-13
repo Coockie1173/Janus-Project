@@ -11,7 +11,8 @@ What you need
   Fedora 39, Arch, Void...), with OpenSSL 3 (libssl.so.3; it is there already
   on all of those).
 - A processor from about 2015 or later (AVX2: Intel Haswell, AMD Ryzen, or newer).
-- A graphics card with OpenGL 4.5 (Mesa or NVIDIA's driver).
+- A graphics card with OpenGL 4.5 (AMD on Mesa, or NVIDIA's driver).
+  INTEL INTEGRATED GPUS ARE NOT SUPPORTED, SUPPORT WILL NOT BE ADDED.
 - Your own GoldenEye 007 disc for the Wii, US version (game ID SJBE52), as a
   .iso / .wbfs / .rvz file.
 

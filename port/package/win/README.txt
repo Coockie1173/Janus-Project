@@ -10,8 +10,8 @@ What you need
 - Windows 10 or 11, 64-bit.
 - A processor from about 2015 or later (AVX2: Intel Haswell, AMD Ryzen, or newer).
   Older ones: take the Janus-Project-win64-old-cpu zip from the releases.
-- A graphics card with OpenGL 4.5 and up-to-date drivers (NVIDIA, AMD, or Intel
-  from the last ten years).
+- A graphics card with OpenGL 4.5 and up-to-date drivers (NVIDIA or AMD).
+  INTEL INTEGRATED GPUS ARE NOT SUPPORTED, SUPPORT WILL NOT BE ADDED.
 - Your own GoldenEye 007 disc for the Wii, US version (game ID SJBE52), as a
   .iso / .wbfs / .rvz file.
 
