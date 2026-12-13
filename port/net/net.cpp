@@ -118,7 +118,7 @@ bool OwnedCode(uint32_t at)
 void ApplyPatch(PPCContext& c)
 {
 	const uint32_t patch = c.r[3];
-	if (!guest_ptr(patch))
+	if (!guest_ptr(patch) || patch > UINT32_MAX - (kPatchSize - 1) || !guest_ptr(patch + kPatchSize - 1))
 	{
 		rt_log("goldeneye: a live patch at %08X is not applied", patch);
 		return;
@@ -165,14 +165,19 @@ void ApplyPatch(PPCContext& c)
 		else if (word == kOwnedStatesWord && InAny(at, kOwnedCaves)) ownStates = true;
 	}
 	if (owned == 2 && ownStates) owned = 3;
-	//the welcome message: its branch and every word of its cave as we know them
+	//the welcome message: its branch and every word of its cave as we know them (last poke per address wins)
 	bool welcomeHook = false;
 	uint32_t welcomeWords = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
 		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
-		if (at == kWelcomeHook && word == kWelcomeHookWord) welcomeHook = true;
-		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
+		if (at == kWelcomeHook) welcomeHook = (word == kWelcomeHookWord);
+		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3))
+		{
+			const uint32_t bit = 1u << ((at - kWelcomeCave) / 4);
+			if (word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= bit;
+			else welcomeWords &= ~bit;
+		}
 	}
 	const bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
 	//online characters: its first word and every hook

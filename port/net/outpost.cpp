@@ -45,13 +45,14 @@ void Reset(PPCContext&)
 void Filter(PPCContext& c)
 {
 	const uint32_t record = c.r[16];
-	if (!OnOutpost() || c.r[3] == 0 || ld32(record + 0x60) != kMultiplayerSpawn) return;
+	if (!OnOutpost() || c.r[3] == 0 || !guest_ptr(record) || !guest_ptr(record + 0x60 + 3) || ld32(record + 0x60) != kMultiplayerSpawn) return;
 	const uint32_t n = ld32(kCounter) + 1;
 	st32(kCounter, n);
 	if (n <= kTableSize)
 	{
 		const uint32_t entry = ld32(kTable + (n - 1) * 4);
 		if (entry == 0) return;
+		if ((entry & 3) || entry < kZeros.from || entry > kZeros.to - kRecordSize) return;
 		const uint32_t flags = ld32(entry);
 		const uint32_t fields[]{ 0x10, 0x14, 0x18, 0x24 }; //x, y, z, the angle
 		for (int i = 0; i < 4; ++i)
@@ -100,7 +101,7 @@ void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
 		for (uint32_t i = 0; i < kTableSize; ++i)
 		{
 			const uint32_t entry = word(kTable + i * 4, found);
-			if (entry >= kZeros.from && entry + kRecordSize <= kZeros.to) g_data.push_back({ entry, entry + kRecordSize });
+			if (!(entry & 3) && entry >= kZeros.from && entry <= kZeros.to - kRecordSize) g_data.push_back({ entry, entry + kRecordSize });
 			else if (entry) rt_log("goldeneye: Outpost's Team Conflict spawns: record %u at %08X is outside the .init's zeros, left as it is", i + 1, entry);
 		}
 	}
