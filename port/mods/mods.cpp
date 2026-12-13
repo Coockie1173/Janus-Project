@@ -469,8 +469,60 @@ float FloorBelow(const PPCContext& c, float x, float y, float z, float reach)
 	return hit >= 0.0f ? hit * reach : -1.0f;
 }
 
+//a map whose zones are in sections of their own (mpg_whites, mpt_whites_fdm, mpg_q_barge and
+//mpg_q_shanty, the maps from Quantum of Solace) has only its first part loaded when the level
+//starts: the zones come in later, as they are seen, and at the spawn points' check there is no
+//floor anywhere. so before it, every section of a loaded file with a map that isn't loaded is
+//asked for now (request_section, the files manager's own request: file, section, flags 0)
+PPCFunc request_section = nullptr;
+const uint32_t kLoadedFiles = 0x806425F0, kLoadedFileCount = 0x806425EC, kFileData = 0x24;
+const uint32_t kFilesManager = 0x805D36A4, kRequestSection = 0x800E3A90;
+const uint32_t kDataSections = 0x40, kDataMaps = 0x70, kSectionSize = 16, kSectionLoaded = 12;
+
+void LoadMapSections(const PPCContext& c)
+{
+	const uint32_t table{ ld32(kLoadedFiles) };
+	if (!request_section || !guest_ptr(table)) return;
+	const uint32_t count{ ld32(kLoadedFileCount) };
+	for (uint32_t i = 0; i < count && i < 4096; ++i)
+	{
+		const uint32_t hash{ ld32(table + i * 8) }, file{ ld32(table + i * 8 + 4) };
+		const uint32_t data{ guest_ptr(file) ? ld32(file + kFileData) : 0 };
+		if (!guest_ptr(data) || (int16_t)ld16(data + kDataMaps) <= 0) continue;
+		const int sections{ (int16_t)ld16(data + kDataSections) };
+		const uint32_t rows{ data + kDataSections + 4 + ld32(data + kDataSections + 4) };
+		int asked = 0, loaded = 0;
+		for (int s = 1; s < sections && s < 256; ++s)
+		{
+			if (ld32(rows + s * kSectionSize + kSectionLoaded)) continue;
+			PPCContext call = c;
+			call.r[3] = kFilesManager;
+			call.r[4] = hash;
+			call.r[5] = ld32(rows + s * kSectionSize);
+			call.r[6] = 0;
+			request_section(call);
+			++asked;
+		}
+		for (int s = 1; s < sections && s < 256; ++s) loaded += ld32(rows + s * kSectionSize + kSectionLoaded) != 0;
+		if (asked) rt_log("goldeneye: map file %08X: %d section(s) asked for before the spawn points' check, %d of %d loaded", hash, asked, loaded, sections - 1);
+	}
+}
+
+//no floor below a multiplayer spawn point
+bool SpawnWithoutFloor(const PPCContext& c)
+{
+	int guard = 0;
+	for (uint32_t object = ld32(kObjects); guest_ptr(object) && guard < 100000; object = ld32(object + kObjectNext), ++guard)
+	{
+		if (ld32(object + kObjectClass) != kSpawnClass || ld32(object + kObjectKind) != kMultiplayerSpawn) continue;
+		if (FloorBelow(c, ldf(object + kObjectPlace), ldf(object + kObjectPlace + 4) + kTraceAbove, ldf(object + kObjectPlace + 8), kFarDown) < 0.0f) return true;
+	}
+	return false;
+}
+
 void SpawnPointsSetup(PPCContext& c)
 {
+	if (make_ray && trace_ray && SpawnWithoutFloor(c)) LoadMapSections(c);
 	if (make_ray && trace_ray)
 	{
 		int guard = 0;
@@ -796,6 +848,7 @@ void install_mods()
 	orig_spawn_setup = ppc_hook("ge_spawn_points_setup", SpawnPointsSetup);
 	make_ray = ppc_lookup(kMakeRay);
 	trace_ray = ppc_lookup(kTraceRay);
+	request_section = ppc_lookup(kRequestSection);
 
 	//the disc's own list, read whether there are mods or not: its levels are Extras > Level Select's
 	uint64_t listAt = 0, listSize = 0, dataSize = 0;
