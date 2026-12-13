@@ -4,8 +4,9 @@
     python3 tools/extract_disc.py IMAGE [OUT]     (./launch.sh --extract IMAGE, before there is a build)
     python3 tools/extract_disc.py IMAGE --info    what the image is, nothing written
 
-OUT is ./game by default. The image has to be GoldenEye 007, NTSC-U (SJBE52): the build is
-made from that executable. The files go into OUT.extracting first and take OUT's place when
+OUT is ./game by default. The image has to be GoldenEye 007, NTSC-U (SJBE52, the build is
+made from that executable) or PAL (SJBP52, extraction works, booting it does not yet: issue #18).
+The files go into OUT.extracting first and take OUT's place when
 all of them are there; a game folder that is already filled is kept unless --force is given,
 and then it is moved aside (OUT.old), never deleted.
 
@@ -22,6 +23,9 @@ ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path[:0] = [HERE, ROOT] #the package keeps wiikit beside this file
 
 GAME_ID = "SJBE52"
+#other releases of the same game, accepted for extraction: the PAL one (SJBP52) still
+#needs its own symbol map before the port's hooks land on the right code (issue #18)
+GAME_IDS = {"SJBE52": "NTSC-U", "SJBP52": "PAL"}
 IMAGES = (".rvz", ".iso", ".wbfs", ".wia")
 
 
@@ -113,9 +117,12 @@ def extract(image, out, force=False, progress=None, log=print):
     if not os.path.isfile(image):
         raise ExtractError(f"no such file: {image}")
     game_id, title, kind = inspect(image)
+    if game_id not in GAME_IDS:
+        raise ExtractError(f"this is {game_id} '{title}', not GoldenEye 007 ({'/'.join(GAME_IDS)}): "
+                           f"only {GAME_ID} ({GAME_IDS[GAME_ID]}) is bootable; PAL (SJBP52) can be extracted")
     if game_id != GAME_ID:
-        raise ExtractError(f"this is {game_id} '{title}', not GoldenEye 007 NTSC-U ({GAME_ID}): "
-                           "the build only runs that version")
+        log(f"note: {game_id} is the {GAME_IDS[game_id]} release; the port's hooks and symbols are "
+            f"made for {GAME_ID} ({GAME_IDS[GAME_ID]}), so this build is not expected to boot it yet (issue #18)")
     if have_game(out) and not force:
         raise ExtractError(f"{out} already holds the game (--force replaces it; the old one is kept as {out}.old)")
     fast = "none needed" if kind in ("RVZ", "WIA") else use_libcrypto()
@@ -196,7 +203,7 @@ def main():
     try:
         if a.info:
             game_id, title, kind = inspect(a.image)
-            print(f"{kind}  {game_id}  '{title}'" + ("" if game_id == GAME_ID else f"  (not {GAME_ID})"))
+            print(f"{kind}  {game_id}  '{title}'" + ("" if game_id in GAME_IDS else f"  (not {'/'.join(GAME_IDS)})"))
             return 0
         last = [-1]
 
