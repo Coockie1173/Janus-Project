@@ -288,12 +288,20 @@ float NetTick()
 
 void UpdateTick()
 {
-	const float tick = network_game() && !WiiLike() ? NetTick() : kGameTick;
+	const bool net = network_game();
+	const float tick = net && !WiiLike() ? NetTick() : kGameTick;
 	static float said = 0;
 	if (ldf(kNetTick) != tick) stf(kNetTick, tick);
-	if (tick != said && std::getenv("GE_TRACE")) rt_log("goldeneye: online: the tick is %.1f a second", 1.0f / tick);
-	said = tick;
-	if (!network_game()) g_update_gap = g_update_spread = 0;
+	if (net && tick != said)
+	{
+		rt_log("goldeneye: online: the tick is %.1f a second (%s lobby)", 1.0f / tick, modded_lobby() ? "modded" : "WFC");
+		said = tick;
+	}
+	if (!net)
+	{
+		said = 0;
+		g_update_gap = g_update_spread = 0;
+	}
 }
 
 //a player's state came from the host: the gap since the last frame one did
@@ -744,6 +752,25 @@ void net_frame()
 	UpdatePing();
 	UpdateTick();
 	character_frame();
+	//netcode observability: say when a network game starts, and while joined log how the
+	//host's updates really arrive (rate and spread) — answers "what tickrate is this lobby"
+	{
+		static bool wasNet = false;
+		const bool nowNet = network_game();
+		if (nowNet && !wasNet)
+		{
+			static const float asked = [] { const char* e = std::getenv("GE_NET_TICK"); return e ? (float)std::atof(e) : 0.0f; }();
+			const bool livePatch = !WiiLike() && !modded_lobby() && asked <= 0 && g_patch_tick > 0;
+			rt_log("goldeneye: online: network game started: %s, %s lobby, tick %.1f a second%s",
+				guest_ptr(ld32(kNetHost)) ? "hosting" : "joined", modded_lobby() ? "modded" : "WFC",
+				1.0f / (ldf(kNetTick) > 0.0f ? ldf(kNetTick) : kGameTick),
+				livePatch ? ", set by the server's live patch" : "");
+		}
+		wasNet = nowNet;
+		if (nowNet && !guest_ptr(ld32(kNetHost)) && g_update_gap > 0.0f && ld32(kFrameCount) % 600 == 0)
+			rt_log("goldeneye: online: the host's updates come %.1f a second (spread %.1f ms), ping %.1f ms",
+				1.0f / g_update_gap, g_update_spread * 1000.0f, g_pingMs);
+	}
 	static const bool trace = std::getenv("GE_NETTRACE") != nullptr;
 	if (trace && in_play()) TraceThrown();
 	static float said = 0;
