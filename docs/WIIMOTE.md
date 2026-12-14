@@ -60,7 +60,7 @@ Pointer settings, as environment variables (`set NAME=value` in a `cmd` window, 
 - `WIIKIT_REMOTE_FLIP_X=0`: the pointer goes left when you point right (left and right are flipped by default, which is what worked here).
 - `WIIKIT_REMOTE_FLIP_Y=1`: the pointer goes up when you point down.
 - `WIIKIT_REMOTE_GAIN=1.5` (or `0.8`): the pointer is too slow (or too fast).
-- `WIIKIT_REMOTE_LOG=1`: logs every report that isn't a data report.
+- `WIIKIT_REMOTE_LOG=1`: logs every report that isn't a data report, and the sensor-bar dots the camera sees whenever their number changes (for a jerky pointer).
 - `WIIKIT_REMOTES=0`: Remotes are left alone.
 
 If no pairing works with the PC's Bluetooth adapter, a Mayflash DolphinBar in mode 4 avoids Windows's pairing altogether (and is a sensor bar).
