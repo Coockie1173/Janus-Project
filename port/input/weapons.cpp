@@ -37,6 +37,7 @@ PPCFunc weapon_usable = nullptr;
 void WeaponInput(PPCContext& c)
 {
 	uint32_t ctrl = c.r[3];
+	if (guest_ptr(ctrl) && ctrl == local_controller()) cycle_weapons(c, ctrl);
 	int slot = guest_ptr(ctrl) && ctrl == local_controller() ? g_pressed.exchange(-1) : -1;
 	if (slot >= 0 && Clock::now().time_since_epoch().count() - g_pressedAt > Clock::duration(kPressLasts).count()) slot = -1;
 	if (slot < 0)

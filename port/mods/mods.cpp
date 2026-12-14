@@ -875,6 +875,8 @@ void install_mods()
 		const size_t slash = row.name.find_last_of("\\/");
 		g_disc_levels.push_back({ row.hash, slash == std::string::npos ? row.name : row.name.substr(slash + 1), {}, 0 });
 	}
+	if (std::getenv("GE_LIST_LEVELS")) //every level's hash and file, for tools/collect_shaders.sh
+		for (const ModLevel& level : g_disc_levels) rt_log("goldeneye: disc level %08X %s", level.hash, level.name.c_str());
 
 	FindPacks();
 	if (g_packs.empty()) return;

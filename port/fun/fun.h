@@ -15,6 +15,7 @@ int forced_weapon(); //for fun, everyone gets this weapon in the campaign: 0 non
 void set_forced_weapon(int weapon);
 int forced_weapon_count(); //"Off" and the weapons
 const char* forced_weapon_name(int weapon);
+void cycle_weapons(const PPCContext& c, uint32_t controller); //GE_CYCLE_WEAPONS: every weapon taken out in turn, from ge_weapon_input
 uint32_t forced_weapon_id(); //its id, 0 for none
 bool forced_weapon_offered(int weapon); //in the list now: not a custom one of a pack that's off
 bool randomizer_pack(int pack); //that modpack's custom weapons are among the randomizer's and the forced ones

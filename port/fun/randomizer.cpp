@@ -540,6 +540,33 @@ void Attach(PPCContext& c)
 
 } //namespace
 
+//GE_CYCLE_WEAPONS=N (the shaders' collecting run, tools/collect_shaders.sh): every N frames of
+//play (the player not a cutscene's: Cradle's slow motion counts as play, a cutscene flagged over it)
+//the local player takes out the next of the give-all's weapons, given first when it isn't
+//held (ge_select_weapon does), the guns' sections asked for as a level starts. once a level
+void cycle_weapons(const PPCContext& c, uint32_t ctrl)
+{
+	static const int every{ std::getenv("GE_CYCLE_WEAPONS") ? std::atoi(std::getenv("GE_CYCLE_WEAPONS")) : 0 };
+	static uint32_t level = 0;
+	static int frames = 0, next = 0;
+	if (every <= 0 || !orig_select) return;
+	if (ld32(kCurrentLevel) != level)
+	{
+		level = ld32(kCurrentLevel);
+		frames = next = 0;
+		LoadSections(c);
+	}
+	if (next >= kWeaponCount || local_cutscene_locked() || ++frames % every) return;
+	PPCContext call = c;
+	call.r[3] = ctrl;
+	call.r[4] = kGiveAll[next];
+	call.r[5] = 0xFFFFFFFF;
+	call.r[6] = call.r[7] = call.r[8] = call.r[9] = call.r[10] = 0;
+	orig_select(call);
+	rt_log("goldeneye: level %08X: %s taken out (GE_CYCLE_WEAPONS)", level, kNames[next]);
+	++next;
+}
+
 bool weapon_randomizer() { return g_on; }
 void set_weapon_randomizer(bool on) { g_on = on; }
 bool no_attachment_limit() { return g_unlimited; }
