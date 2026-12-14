@@ -57,6 +57,15 @@ int BhopRow()
 	return 0;
 }
 
+//Controls' row that opens the Wii Remote page
+int RemoteRow()
+{
+	const auto& controls = g_pages[kControls].rows;
+	for (size_t i = 0; i < controls.size(); ++i)
+		if (controls[i].label == "Wii Remote Settings") return (int)i;
+	return 0;
+}
+
 //the For Fun row that opens the modpack weapons page
 int FunPacksRow()
 {
@@ -90,7 +99,7 @@ void back() {
     else if (g_page == kRoot) open(false);
     else if (g_page == kHotkeyEdit) go(kHotkeys, std::max(0, g_edit));
     else if (g_page == kSkips) go(kGameplay, 0);
-    else if (g_page == kRemote) go(kControls, 0);
+    else if (g_page == kRemote) go(kControls, RemoteRow());
     else if (g_page >= kGameplay && g_page <= kStartup) go(kEnhancements, g_page - kGameplay);
     else if (g_page == kBhop) go(kForFun, BhopRow());
     else if (g_page == kFunPacks) go(kForFun, FunPacksRow());
