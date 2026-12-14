@@ -380,6 +380,8 @@ void build_pages() {
         g_pages[kEnhancements].rows.push_back({e.title, e.about, {}, {}, [page = e.page] { go(page); }});
         g_pages[e.page].title = e.title;
     }
+    g_pages[kControls].rows.push_back({"Wii Remote Settings", "Pairing a real Wii Remote, its rumble and where the sensor bar is.", {}, {}, [] { go(kRemote); }});
+    g_pages[kRemote].title = "Wii Remote Settings";
     g_pages[kGameplay].rows.push_back({"Skip Cutscenes (Experimental)", "Choose which cutscenes are skipped: each mission's intro, the one in its middle and its ending.", {}, {}, [] { go(kSkips); }});
     BuildSettings();
     for (size_t i = 0; i < g_settings.size(); ++i) g_pages[g_settings[i].page].rows.push_back(SettingRow((int)i));
@@ -497,13 +499,18 @@ void build_pages() {
         set_aim_lock(false);
         set_mouse_invert(false);
         set_mouse_mode(0);
-        set_wii_remote_rumble(true);
         for (int i = 0; i < kTankActionCount; ++i) set_tank_source(i, i);
         Keys().set("Input", "Auto");
         g_keys.set("Face Buttons", "Position");
         g_keys.set("Dead Zone", "0.15");
         save_keys();
         video_set_input(0);
+        g_dirty = true;
+    }});
+
+    g_pages[kRemote].rows.push_back({"Restore Defaults", "Back to rumble on and the sensor bar 12.5% above the screen's middle, as a Wii ships.", {}, {}, [] {
+        set_wii_remote_rumble(true);
+        set_wii_sensor_bar(-kSensorBarWii);
         g_dirty = true;
     }});
 

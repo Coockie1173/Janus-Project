@@ -153,11 +153,11 @@ void draw_rows(ImDrawList* dl, const Layout& L, const Page& page) {
         }
         float mid = (y0 + y1) / 2;
         if (r.slider) { //the track, filled up to the knob, and the number
-            float sx0 = L.x(kSliderLeft), sx1 = L.x(kSliderRight), kx = sx0 + (sx1 - sx0) * std::clamp(r.slider(), 0.0f, 1.0f);
+            float sx0 = L.x(kSliderLeft), sx1 = L.x(slider_right(r)), kx = sx0 + (sx1 - sx0) * std::clamp(r.slider(), 0.0f, 1.0f);
             dl->AddRectFilled(ImVec2(sx0, mid - 2 * u), ImVec2(sx1, mid + 2 * u), fade(colour, 0.35f));
             dl->AddRectFilled(ImVec2(sx0, mid - 4 * u), ImVec2(kx, mid + 4 * u), colour);
             dl->AddRectFilled(ImVec2(kx - 4 * u, mid - 13 * u), ImVec2(kx + 4 * u, mid + 13 * u), colour);
-            float vs = 28 * u;
+            float vs = r.number > 0 ? fit(v, 28 * u, r.number * u) : 28 * u;
             text(dl, ImVec2(x1 - 14 * u - text_width(v, vs), ty + (size - vs) * 0.55f), vs, colour, v, !sel);
             continue;
         }

@@ -55,8 +55,9 @@ A gamepad works as a Classic Controller: plug it in before starting.
 
 A Wii Remote works too, with its Nunchuk, the way it does on the Wii: the pointer aims, the
 Nunchuk's stick moves. Windows 11's Bluetooth settings ask for a PIN it can't be given, so
-pair it from the game instead: F1 > Control Settings > Pair Wii Remote, then press the red
-sync button under the battery cover. Once paired, a button on the Remote reconnects it.
+pair it from the game instead: F1 > Control Settings > Wii Remote Settings > Pair Wii Remote,
+then press the red sync button under the battery cover. Once paired, a button on the Remote
+reconnects it.
 (Without the game: Win+R, DevicePairingWizard, pick "Nintendo RVL-CNT-01" and at the code
 just click Next; or Dolphin's Controllers > Real Wii Remote > Pair Up, closing Dolphin after.)
 The game finds it by itself, also while it runs, and takes it as player 1 (a second Remote
@@ -67,7 +68,8 @@ found: pair it again from the F1 menu.
 If the pointer goes the wrong way: set WIIKIT_REMOTE_FLIP_X=0 (left and right)
 or WIIKIT_REMOTE_FLIP_Y=1 (up and down);
 too slow or too fast: WIIKIT_REMOTE_GAIN=1.5 (or 0.8). WIIKIT_REMOTES=0 leaves Remotes alone.
-No rumble: F1 > Control Settings > Wii Remote Rumble.
+No rumble: F1 > Control Settings > Wii Remote Settings > Wii Remote Rumble. The cursor off
+centre: Sensor Bar Position there, slid until pointing at the screen's middle puts it there.
 
 F1 in the game opens its settings menu: the field of view, the frame rate, the mouse, the
 gamepad and the key bindings, changed while you play (a mission is paused

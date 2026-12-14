@@ -90,6 +90,7 @@ void back() {
     else if (g_page == kRoot) open(false);
     else if (g_page == kHotkeyEdit) go(kHotkeys, std::max(0, g_edit));
     else if (g_page == kSkips) go(kGameplay, 0);
+    else if (g_page == kRemote) go(kControls, 0);
     else if (g_page >= kGameplay && g_page <= kStartup) go(kEnhancements, g_page - kGameplay);
     else if (g_page == kBhop) go(kForFun, BhopRow());
     else if (g_page == kFunPacks) go(kForFun, FunPacksRow());
@@ -142,8 +143,9 @@ void select() {
 
 void drag(float x) {
     const Layout& L = g_layout;
-    float f = (x - L.x(kSliderLeft)) / (L.x(kSliderRight) - L.x(kSliderLeft));
-    g_pages[g_page].rows[g_dragging].slide(std::clamp(f, 0.0f, 1.0f));
+    Row& r = g_pages[g_page].rows[g_dragging];
+    float f = (x - L.x(kSliderLeft)) / (L.x(slider_right(r)) - L.x(kSliderLeft));
+    r.slide(std::clamp(f, 0.0f, 1.0f));
 }
 
 void click(float x, float y) {
@@ -153,7 +155,7 @@ void click(float x, float y) {
     Row& r = g_pages[g_page].rows[i];
     if (r.options || r.select || !r.adjust) { select(); return; }
     if (r.slide) { //on the track the knob jumps to the mouse and follows it
-        if (x >= g_layout.x(kSliderLeft) - 12 * g_layout.u && x <= g_layout.x(kSliderRight) + 12 * g_layout.u) {
+        if (x >= g_layout.x(kSliderLeft) - 12 * g_layout.u && x <= g_layout.x(slider_right(r)) + 12 * g_layout.u) {
             g_dragging = i;
             drag(x);
         }

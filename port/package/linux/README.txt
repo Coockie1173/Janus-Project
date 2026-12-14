@@ -65,7 +65,8 @@ on), or a USB or battery one. run.log says what it found ("wiimote: ...").
 If the pointer goes the wrong way: WIIKIT_REMOTE_FLIP_X=0 (left and right)
 or WIIKIT_REMOTE_FLIP_Y=1 (up and down);
 too slow or too fast: WIIKIT_REMOTE_GAIN=1.5 (or 0.8). WIIKIT_REMOTES=0 leaves Remotes alone.
-No rumble: F1 > Control Settings > Wii Remote Rumble.
+No rumble: F1 > Control Settings > Wii Remote Settings > Wii Remote Rumble. The cursor off
+centre: Sensor Bar Position there, slid until pointing at the screen's middle puts it there.
 
 F1 in the game opens its settings menu: the field of view, the frame rate, the mouse, the
 gamepad and the key bindings, changed while you play (a mission is paused

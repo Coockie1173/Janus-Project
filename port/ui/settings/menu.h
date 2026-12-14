@@ -138,6 +138,7 @@ struct Row {
     bool binding = false; //the value is a list of keys, not something to step through
     std::function<float()> slider; //for a slider, where its knob is in 0..1
     std::function<void(float)> slide; //and the knob dragged there
+    float number = 0; //a slider's number wider than the usual: its room, the track shorter for it
     bool wide = false; //the value goes against the right edge in the room the label leaves
     const char* does = nullptr; //what Enter and Delete are called at the foot, when it's not the usual
     const char* clears = nullptr;
@@ -146,7 +147,7 @@ struct Row {
     std::function<void(int)> choose;
 };
 struct Page { std::string title; std::vector<Row> rows; };
-enum { kRoot, kScreen, kControls, kBindings, kEnhancements, kCheats, kForFun, kHotkeys, kHotkeyEdit, kLevels, kMaps, kSkips, kBhop, kTriggers, kSpeedrun, kFunPacks, kAudioPacks,
+enum { kRoot, kScreen, kControls, kBindings, kEnhancements, kCheats, kForFun, kHotkeys, kHotkeyEdit, kLevels, kMaps, kSkips, kBhop, kTriggers, kSpeedrun, kFunPacks, kAudioPacks, kRemote,
     kGameplay, kVisuals, kAudio, kUnlocks, kStartup, kPageCount }; //the last five: Enhancements' pages
 inline std::vector<Page> g_pages;
 //pages other files add (settings_page, settings_toggle), behind the ones here
@@ -228,6 +229,8 @@ struct Layout { //the game's 1280 x 720 menu screen, centred in the window
 };
 const float kRowLeft = 340, kRowRight = 940, kRowHeight = 38, kRowPitch = 41, kValueWidth = 230;
 const float kSliderLeft = kRowRight - 262, kSliderRight = kRowRight - 66; //a slider's track, its number after it
+//a row's track: the usual one, or one that ends where its wider number starts
+inline float slider_right(const Row& r) { return r.number > 0 ? kRowRight - 24 - r.number : kSliderRight; }
 const int kVisible = 8;
 const float kDropLeft = 560, kDropPitch = 34, kDropPad = 5, kDropFloor = 538; //a dropdown's list, it stays above the foot
 const int kDropVisible = 8;

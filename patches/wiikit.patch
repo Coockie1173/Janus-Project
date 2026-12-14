@@ -9980,7 +9980,7 @@ index 5726093..91ab497 100644
      }
  }
 diff --git a/runtime/video.h b/runtime/video.h
-index ecfb499..2d2a979 100644
+index ecfb499..8791e87 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
 @@ -3,7 +3,7 @@
@@ -10102,7 +10102,7 @@ index ecfb499..2d2a979 100644
  PadState video_pad();
  // A Classic Controller on each of the four channels (for a game that plays
  // with one: wpad_set_classic). Gamepads (SDL's: XInput, DualShock and
-@@ -87,16 +129,130 @@ PadState video_pad();
+@@ -87,16 +129,137 @@ PadState video_pad();
  // the mouse buttons (the key file's [Classic Controller]), merged with its
  // pad: buttons OR'd, each stick from whichever source is deflected more.
  // Buttons are KPAD's Classic bits; sticks -1..1, y up; triggers 0..1.
@@ -10150,6 +10150,13 @@ index ecfb499..2d2a979 100644
 +// ships. Off stops a rumble that is going on. A pad's rumble stays as it is.
 +bool remote_rumble_enabled();
 +void remote_set_rumble_enabled(bool on);
++// Where the sensor bar is from the screen's middle, as KPADGetSensorHeight
++// gives it: KPAD's aiming mode (on in KPADInitEx) puts the pointer's centre
++// that far from the bar, 1.25 times it in the pointer's -1..1. The Wii's
++// settings have -0.2 (above the screen, as a console ships) or 0.2 (below);
++// a port may set any between -1 and 1.
++float remote_sensor_height();
++void remote_set_sensor_height(float h);
 +// Pairing a Remote with the host's Bluetooth (wiipair.cpp): on Windows, whose
 +// own pairing can't give a Remote its PIN, remote_pair_start looks for about
 +// 30 s for a Remote whose red sync button is pressed and pairs it; elsewhere
@@ -10284,10 +10291,10 @@ index 250d419..1a12cfa 100644
      uint32_t entry = boot_disc(root.c_str(), g_sysconf_eurgb60);
 diff --git a/runtime/wiimote.cpp b/runtime/wiimote.cpp
 new file mode 100644
-index 0000000..62e74ad
+index 0000000..52cde13
 --- /dev/null
 +++ b/runtime/wiimote.cpp
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,655 @@
 +// wiikit runtime — real Wii Remotes, read through the host's HID (SDL's hidapi).
 +//
 +// A Remote paired with the host over Bluetooth is a HID device of Nintendo's
@@ -10321,15 +10328,18 @@ index 0000000..62e74ad
 +// buttons up: 0, -1, 0). The pointer is the dots' midpoint, -1..1 across the
 +// camera with y down (the camera's x grows to the left and its y upward as it
 +// sees the room, so the midpoint's offset from the centre is where the Remote
-+// points; checked with a Remote), turned back by the Remote's roll. With one
-+// dot seen, the other is where it was last from it.
++// points; checked with a Remote), turned back by the tilt of the line through
++// the two dots (the acc's roll only says which way up), its centre the sensor
++// height from the bar as in KPAD's aiming mode. With one dot seen, the other
++// is where it was last from it.
 +//
 +// WIIKIT_REMOTES=0        no real Remotes are looked for
 +// WIIKIT_REMOTE_GAIN=G    the pointer's travel: G times the camera's (1)
 +// WIIKIT_REMOTE_FLIP_X=0  the pointer's left and right as the camera sees them
 +//                         (flipped by default: that is how it played right here)
 +// WIIKIT_REMOTE_FLIP_Y=1  the pointer's up and down the other way round
-+// WIIKIT_REMOTE_LOG=1     log every report that isn't a data report
++// WIIKIT_REMOTE_LOG=1     log every report that isn't a data report, and the
++//                         sensor-bar dots whenever how many are seen changes
 +#include "rt.h"
 +#include "video.h"
 +#include <SDL3/SDL.h>
@@ -10363,6 +10373,9 @@ index 0000000..62e74ad
 +constexpr float kCamFovX = 0.72f;                    // radians across the camera's width, about 41 degrees
 +constexpr float kBarWidth = 0.2f;                    // metres between the sensor bar's two clusters
 +constexpr float kTau = 6.28318531f;
++// KPAD's aiming mode: the pointer's centre is the sensor height (in the camera's half widths)
++// from the bar, and KPAD's pointer is 1.25 of those across (its projection's sqrt(1 + 0.75^2))
++constexpr float kKpadPosScale = 1.25f;
 +// WPAD's counts (wpad.cpp's WPADGetAccGravityUnit): 0 g at 512, a g 104 on the Remote and 200 on the Nunchuk
 +constexpr float kWpadZero = 512, kWpadUnit = 104, kWpadFsUnit = 200;
 +
@@ -10382,7 +10395,9 @@ index 0000000..62e74ad
 +    float roll = 0;                                  // radians, clockwise as the player sees it
 +    float pair_x = 0, pair_y = 0;                    // the second dot from the first, camera pixels
 +    bool pair_known = false;
++    Clock::time_point pair_at;                       // when both ends were last seen
 +    float mid_x = kCamW / 2, mid_y = kCamH / 2;      // the last midpoint
++    int logged_seen = -1, logged_ends = -1;          // WIIKIT_REMOTE_LOG: the dots last logged, and the ends made of them
 +    RemoteState st;
 +};
 +
@@ -10390,6 +10405,7 @@ index 0000000..62e74ad
 +RemoteState slots[4];                                // what the game reads, by channel
 +std::atomic<bool> rumble_want[4];
 +std::atomic<bool> rumble_allowed{true};             // remote_set_rumble_enabled: the motor runs when the game asks
++std::atomic<float> sensor_height{-0.2f};            // remote_set_sensor_height: the bar over the screen, as a Wii ships
 +std::atomic<bool> stop{false};
 +std::thread worker;
 +float gain = 1.0f, flip_x = -1.0f, flip_y = 1.0f;
@@ -10485,7 +10501,8 @@ index 0000000..62e74ad
 +    }
 +}
 +void to_kpad(const float g[3], float out[3]) {
-+    out[0] = g[0];                                   // the left reads up when rolled to the right
++    out[0] = -g[0];                                  // the right reads down when rolled to the right (the counts'
++                                                     // left reads up): the lean, KPAD as wpad_set_roll gives it
 +    out[1] = -g[2];                                  // the face: -1 level
 +    out[2] = g[1];                                   // the back reads up when pointed at the floor
 +}
@@ -10502,7 +10519,7 @@ index 0000000..62e74ad
 +    // the roll, while the Remote is near enough still and not pointed up or down
 +    float kx = r.st.acc[0], ky = r.st.acc[1], m = std::sqrt(kx * kx + ky * ky + r.st.acc[2] * r.st.acc[2]);
 +    if (m > 0.8f && m < 1.2f && kx * kx + ky * ky > 0.25f) {
-+        float roll = std::atan2(kx, -ky), d = std::remainder(roll - r.roll, kTau);
++        float roll = std::atan2(-kx, -ky), d = std::remainder(roll - r.roll, kTau);   // to the right: positive
 +        r.roll += d * 0.5f;
 +        r.roll = std::remainder(r.roll, kTau);
 +    }
@@ -10512,13 +10529,16 @@ index 0000000..62e74ad
 +
 +void nunchuk(Remote& r, const uint8_t* e) {          // its six bytes
 +    if (!r.nunchuk) return;
-+    for (int i = 0; i < 2; ++i) {
-+        float v = e[i], d = v - r.stick_mid[i];
-+        float span = d >= 0 ? r.stick_max[i] - r.stick_mid[i] : r.stick_mid[i] - r.stick_min[i];
-+        float s = span > 0 ? clampf(d / span, -1, 1) : 0;
-+        if (std::fabs(s) < 0.04f) s = 0;
-+        (i == 0 ? r.st.sx : r.st.sy) = s;
-+    }
++    // The stick as KPAD reads it (KPADSetFSStickClamp's 15, 71): counts from
++    // the centre, nothing within 15, all the way at 71 along the radius. A
++    // stick pushed to its edge is about 100 out, so it reads 1 well before
++    // that, as on a Wii; the game's sprint stops below about 0.93.
++    constexpr float kClampMin = 15, kClampMax = 71;
++    float d[2] = {e[0] - r.stick_mid[0], e[1] - r.stick_mid[1]};
++    float len = std::sqrt(d[0] * d[0] + d[1] * d[1]);
++    float k = len <= kClampMin ? 0 : len >= kClampMax ? 1 / len : (len - kClampMin) / (kClampMax - kClampMin) / len;
++    r.st.sx = d[0] * k;
++    r.st.sy = d[1] * k;
 +    const int raw[3] = {(e[2] << 2) | ((e[5] >> 2) & 3), (e[3] << 2) | ((e[5] >> 4) & 3), (e[4] << 2) | ((e[5] >> 6) & 3)};
 +    float g[3];
 +    accel(r.nacc, raw, g);
@@ -10549,7 +10569,73 @@ index 0000000..62e74ad
 +    return n;
 +}
 +
-+void pointer(Remote& r, const Dot* dots, int n) {
++// The sensor bar's two ends among the dots. Up close the camera can see one
++// end's LEDs as two dots, and a lamp or a window adds others: dots nearer each
++// other than a third of the widest spread are one end (their mean), and of
++// what is left the pair most like the last one is taken (its length, its turn
++// and its midpoint), the widest before there is one, as KPAD picks it. A pair
++// under a third of the last one's length (seen within the second: the bar
++// can't shrink so fast) is one end's LEDs, the other end out of sight: one
++// end, their mean, which the pointer goes on from as from one dot.
++int pick_ends(const Remote& r, const Dot* in, int n, Dot* out) {
++    if (n <= 2) { std::copy(in, in + n, out); return n; }
++    float spread = 0;
++    for (int i = 0; i < n; ++i)
++        for (int j = i + 1; j < n; ++j) spread = std::max(spread, std::hypot(in[i].x - in[j].x, in[i].y - in[j].y));
++    Dot sum[4];
++    int w[4] = {}, m = 0;
++    for (int i = 0; i < n; ++i) {
++        int k = 0;
++        while (k < m && std::hypot(in[i].x - sum[k].x / w[k], in[i].y - sum[k].y / w[k]) >= spread / 3) ++k;
++        if (k == m) sum[m++] = {0, 0};
++        sum[k].x += in[i].x;
++        sum[k].y += in[i].y;
++        ++w[k];
++    }
++    Dot ends[4];
++    for (int k = 0; k < m; ++k) ends[k] = {sum[k].x / w[k], sum[k].y / w[k]};
++    if (m <= 2) { std::copy(ends, ends + m, out); return m; }
++    float prev = std::hypot(r.pair_x, r.pair_y), best = 1e30f;
++    int bi = 0, bj = 1;
++    for (int i = 0; i < m; ++i)
++        for (int j = i + 1; j < m; ++j) {
++            float px = ends[j].x - ends[i].x, py = ends[j].y - ends[i].y, len = std::hypot(px, py), score = -len;
++            if (r.pair_known && prev > 1 && len > 1) {
++                float mx = (ends[i].x + ends[j].x) / 2, my = (ends[i].y + ends[j].y) / 2;
++                float turn = std::fabs(px * r.pair_y - py * r.pair_x) / (len * prev);   // the sine between them, either order
++                score = std::fabs(len - prev) / prev + turn + std::hypot(mx - r.mid_x, my - r.mid_y) / prev;
++            }
++            if (score < best) { best = score; bi = i; bj = j; }
++        }
++    out[0] = ends[bi];
++    out[1] = ends[bj];
++    return 2;
++}
++
++int bar_ends(const Remote& r, const Dot* in, int n, Dot* out) {
++    int m = pick_ends(r, in, n, out);
++    float prev = std::hypot(r.pair_x, r.pair_y);
++    if (m == 2 && r.pair_known && Clock::now() - r.pair_at < std::chrono::seconds(1) &&
++        std::hypot(out[1].x - out[0].x, out[1].y - out[0].y) < prev / 3) {
++        Dot one{0, 0};
++        for (int i = 0; i < n; ++i) { one.x += in[i].x / n; one.y += in[i].y / n; }
++        out[0] = one;
++        return 1;
++    }
++    return m;
++}
++
++void pointer(Remote& r, const Dot* seen, int n_seen) {
++    Dot dots[4];
++    int n = bar_ends(r, seen, n_seen, dots);
++    if (log_reports && (n_seen != r.logged_seen || n != r.logged_ends)) {
++        char at[4 * 24] = {};
++        for (int i = 0, k = 0; i < n_seen; ++i) k += std::snprintf(at + k, sizeof at - k, " (%.0f, %.0f)", seen[i].x, seen[i].y);
++        rt_log("wiimote: channel %d: %d dot(s) seen%s, %d end(s) of the bar%s", r.chan + 1, n_seen, at, n,
++               n == 2 ? (" " + std::to_string((int)std::hypot(dots[1].x - dots[0].x, dots[1].y - dots[0].y)) + " apart").c_str() : "");
++        r.logged_seen = n_seen;
++        r.logged_ends = n;
++    }
 +    r.st.dots = std::min(n, 2);
 +    if (n == 0) return;                              // the pointer stays where it was, not valid
 +    float mx, my;
@@ -10557,6 +10643,7 @@ index 0000000..62e74ad
 +        r.pair_x = dots[1].x - dots[0].x;
 +        r.pair_y = dots[1].y - dots[0].y;
 +        r.pair_known = true;
++        r.pair_at = Clock::now();
 +        mx = (dots[0].x + dots[1].x) / 2;
 +        my = (dots[0].y + dots[1].y) / 2;
 +        float sep = std::sqrt(r.pair_x * r.pair_x + r.pair_y * r.pair_y);
@@ -10574,11 +10661,20 @@ index 0000000..62e74ad
 +    }
 +    r.mid_x = mx;
 +    r.mid_y = my;
-+    // the room's frame: the camera turned with the Remote, so the offset is turned back
-+    float dx = mx - kCamW / 2, dy = my - kCamH / 2, c = std::cos(r.roll), s = std::sin(r.roll);
-+    float ux = dx * c - dy * s, uy = dx * s + dy * c;
++    // the room's frame, as KPAD finds it: the line through the two dots is the
++    // room's level as the camera sees it, so the offset is turned by what turns
++    // that line level. The dots come in either order: the line is taken along
++    // the camera's x, or against it when the acc has the Remote over on its side
++    // by more than a quarter turn. With one dot, the pair as it was last.
++    float dx = mx - kCamW / 2, dy = my - kCamH / 2, c = 1, s = 0;
++    if (r.pair_known) {
++        float px = r.pair_x, py = r.pair_y, len = std::sqrt(px * px + py * py);
++        if ((px < 0) != (std::fabs(r.roll) > kTau / 4)) { px = -px; py = -py; }
++        if (len > 1) { c = px / len; s = py / len; }
++    }
++    float ux = dx * c + dy * s, uy = dy * c - dx * s;
 +    r.st.x = clampf(ux / (kCamW / 2) * gain * flip_x, -2, 2);
-+    r.st.y = clampf(uy / (kCamH / 2) * gain * flip_y, -2, 2);
++    r.st.y = clampf(uy / (kCamH / 2) * gain * flip_y + remote_sensor_height() * kKpadPosScale, -2, 2);
 +}
 +
 +void handle(Remote& r, const uint8_t* b, int n) {
@@ -10845,6 +10941,10 @@ index 0000000..62e74ad
 +
 +bool remote_rumble_enabled() { return rumble_allowed; }
 +
++float remote_sensor_height() { return sensor_height; }
++
++void remote_set_sensor_height(float h) { sensor_height = clampf(h, -1, 1); }
++
 +void remote_set_rumble_enabled(bool on) {
 +    rumble_allowed = on;
 +    if (!on)                                          // a rumble going on stops now (the thread sees it)
@@ -11050,7 +11150,7 @@ index 0000000..32ad9fa
 +
 +bool remote_pair_running() { return running; }
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
-index 7e95621..5a0fd62 100644
+index 7e95621..ad8e9bd 100644
 --- a/runtime/wpad.cpp
 +++ b/runtime/wpad.cpp
 @@ -18,6 +18,11 @@
@@ -11295,7 +11395,17 @@ index 7e95621..5a0fd62 100644
          ClassicState k = video_classic((int)chan);
          if (classic_filter) classic_filter((int)chan, k);
          st32(s + 0x60, k.buttons);                    // hold, trig, release
-@@ -264,9 +354,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+@@ -226,7 +316,8 @@ void hle_KPADReadEx(PPCContext& c) {
+     if (err) st32(err, c.r[3] ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);   // KPAD_READ_ERR_NONE / NO_CONTROLLER
+ }
+ 
+-void hle_KPADGetSensorHeight(PPCContext& c) { c.f[1] = c.ps1[1] = 0.0; }
++// KPADGetSensorHeight(chan): the pointer's centre from the sensor bar, as the bar's place sets it
++void hle_KPADGetSensorHeight(PPCContext& c) { c.f[1] = c.ps1[1] = remote_sensor_height(); }
+ 
+ // ---- WPAD's own samples ----------------------------------------------------------------------------
+ // Below KPAD a Remote's sample is a WPADStatus (0x2A bytes), a WPADFSStatus
+@@ -264,9 +355,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
          st8(s + 0x29, (uint8_t)WPAD_ERR_NO_CONTROLLER);
          return dev;
      }
@@ -11320,7 +11430,7 @@ index 7e95621..5a0fd62 100644
      if (dev == WPAD_DEV_FREESTYLE) {                  // fsAccX, Y, Z (s16), fsStickX, Y (s8): held still
          st16(s + 0x2A, 512);
          st16(s + 0x2C, (uint16_t)(512 - kFsAcc1g));
-@@ -325,7 +428,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
+@@ -325,7 +429,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
      st32(info + 0x08, device(chan) != WPAD_DEV_CORE);
      st32(info + 0x0C, 0);
      st32(info + 0x10, 0);
@@ -11330,7 +11440,7 @@ index 7e95621..5a0fd62 100644
      st8(info + 0x15, (uint8_t)(1u << chan));
      st8(info + 0x16, 0);
      st8(info + 0x17, 0);
-@@ -370,6 +474,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
+@@ -370,6 +475,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
  void wpad_set_classic(bool on) { classic_game = on; }
  void wpad_set_nunchuk(bool on) { nunchuk_game = on; }
  void wpad_set_classic_filter(WpadClassicFilter f) { classic_filter = f; }
@@ -11341,7 +11451,21 @@ index 7e95621..5a0fd62 100644
  void wpad_filter_classic(int chan, ClassicState& s) { if (classic_filter) classic_filter(chan, s); }
  
  void wpad_install() {
-@@ -432,11 +540,26 @@ void wpad_install() {
+@@ -404,9 +513,11 @@ void wpad_install() {
+     // other callbacks: accepted, never called; the previous one returned is none
+     // (the sampling callback would come at every sample: games poll instead)
+     for (const char* n : {"WPADSetSimpleSyncCallback", "WPADSetSamplingCallback", "WPADIsUsedCallbackByKPAD", "WPADIsSpeakerEnabled",
+-                          "WPADCanSendStreamData", "WPADGetSensorBarPosition", "WPADGetRadioSensitivity",
+-                          "WPADStartFastSimpleSync", "WPADStopSimpleSync", "KPADIsEnableAimingMode"})
++                          "WPADCanSendStreamData", "WPADGetRadioSensitivity",
++                          "WPADStartFastSimpleSync", "WPADStopSimpleSync"})
+         ppc_hook(n, zero);
++    ppc_hook("KPADIsEnableAimingMode", [](PPCContext& c) { c.r[3] = 1; });   // as KPADInitEx sets it
++    ppc_hook("WPADGetSensorBarPosition", [](PPCContext& c) { c.r[3] = remote_sensor_height() <= 0; });   // 1 above, 0 below
+     // anything addressed to a Remote's speaker: there is none
+     for (const char* n : {"WPADControlSpeaker", "WPADSendStreamData"})
+         ppc_hook(n, no_controller);
+@@ -432,11 +543,26 @@ void wpad_install() {
      ppc_hook("WPADIsDpdEnabled", [](PPCContext& c) { c.r[3] = c.r[3] < 4 && dpd_on[c.r[3]]; });
      ppc_hook("WPADGetDpdSensitivity", [](PPCContext& c) { c.r[3] = 3; });   // SYSCONF's IR sensitivity, as shipped
      // an accelerometer's 1 g in its own counts (x, y, z as s16), from the

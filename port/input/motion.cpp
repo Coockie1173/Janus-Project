@@ -128,12 +128,20 @@ void motion_frame()
 bool wii_remote_rumble() { return remote_rumble_enabled(); }
 void set_wii_remote_rumble(bool on) { remote_set_rumble_enabled(on); }
 
+//where the sensor bar is (LAUNCH_SENSORBAR), in % of the screen's height: the pointer's -1..1 spans it, and moves
+//1.25 times kpad's sensor height (wiikit's remote_sensor_height), so the wii's -0.2 (above) is -12.5%
+const float kPercentPerHeight = 1.25f / 2 * 100;
+float wii_sensor_bar() { return remote_sensor_height() * kPercentPerHeight; }
+void set_wii_sensor_bar(float percent) { remote_set_sensor_height(percent / kPercentPerHeight); }
+
 void install_motion()
 {
 	g_trace = std::getenv("GE_TRACE") != nullptr;
 	if (const char* pOn = std::getenv("GE_MOTION")) g_motion = std::atoi(pOn) != 0;
 	const std::string rumble = saved_setting("GE_REMOTE_RUMBLE", "LAUNCH_REMOTERUMBLE");
 	if (!rumble.empty()) set_wii_remote_rumble(std::atoi(rumble.c_str()) != 0);
+	const std::string bar = saved_setting("GE_SENSOR_BAR", "LAUNCH_SENSORBAR");
+	if (!bar.empty()) set_wii_sensor_bar((float)std::atof(bar.c_str()));
 	wpad_set_remote_filter(RemoteFilter);
 	motion_frame();
 }

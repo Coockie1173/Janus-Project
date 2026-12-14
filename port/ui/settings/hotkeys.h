@@ -25,6 +25,7 @@ struct Setting
 	int count{}; //a choice: how many it has
 	bool dropdown{}; //a choice that's a list to pick from, not stepped through
 	std::function<bool(int)> offered; //a choice: the ones that can be picked now, none for all of them
+	float number{}; //a range: room for its number wider than the usual, in the menu's units (the track gives it up)
 };
 const std::vector<Setting>& Settings(); //catalog.cpp, the menu's own list
 
