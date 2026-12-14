@@ -44,8 +44,11 @@ mkdir -p "$S/modpacks" "$S/audiopacks"
 # the shaders the game draws: the code and the states it was drawn in (not the driver's binaries),
 # shaders/ (tools/shader_tour.sh) with the packager's shadercache and any in SHADER_CACHES (other
 # people's shadercache folders, space separated) added: a new install links and draws them while it boots
-CACHES=$(for d in shaders shadercache $SHADER_CACHES; do [ -d "$d" ] && echo "$d"; done)
-if ls $(for d in $CACHES; do echo "$d/src_*.glsl"; done) 2>/dev/null | grep -q .; then
+CACHES=""
+for d in shaders shadercache $SHADER_CACHES; do
+    if ls "$d"/src_*.glsl >/dev/null 2>&1; then CACHES="$CACHES $d"; fi
+done
+if [ -n "$CACHES" ]; then
     python3 tools/collect_shaders.py "$S/shaders" $CACHES
 else
     echo "no shaders/ or shadercache/: the package goes without shaders/ (a first start draws them as it meets them)"
