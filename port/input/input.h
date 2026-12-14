@@ -48,6 +48,9 @@ bool motion_controls(); //the remote and nunchuk, the mouse points
 void set_motion_controls(bool on);
 bool wii_remote_rumble(); //a real wii remote rumbles when the game asks
 void set_wii_remote_rumble(bool on);
+float wii_sensor_bar(); //where the sensor bar is from the screen's middle, in % of its height: less than 0 above, more below
+void set_wii_sensor_bar(float percent);
+const float kSensorBarWii = 12.5f, kSensorBarMax = 40.0f; //a wii's, above or below; the menu's farthest
 
 //lean.cpp
 void install_lean();

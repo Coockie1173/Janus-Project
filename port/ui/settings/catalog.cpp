@@ -185,16 +185,26 @@ void BuildSettings()
 		{"Auto", "Direct", "Stick"}, mouse_mode, [](int m) { set_mouse_mode(m); g_dirty = true; });
 	AddToggle(kControls, "motion_controls", "Motion Controls", "On: the game plays as with the Wii Remote and Nunchuk. The cursor stays in the window and the reticle follows it, the view turns near the edges. Off: the mouse turns the view. A hotkey can switch it in play (Hotkeys).",
 		motion_controls, [](bool on) { set_motion_controls(on); g_dirty = true; });
-	AddToggle(kControls, "remote_rumble", "Wii Remote Rumble", "On: a real Wii Remote rumbles when the game asks, as on the Wii. Off: it never does. A gamepad's rumble stays as it is.",
+	AddToggle(kRemote, "remote_rumble", "Wii Remote Rumble", "On: a real Wii Remote rumbles when the game asks, as on the Wii. Off: it never does. A gamepad's rumble stays as it is.",
 		wii_remote_rumble, [](bool on) { set_wii_remote_rumble(on); g_dirty = true; });
 	if (remote_pair_supported())
 	{
-		Setting& pair = AddSetting(kControls, Setting::kAction, "remote_pair", "Pair Wii Remote", "Select, then press the red sync button under the Wii Remote's battery cover. It looks for about 30 seconds. Once paired, a button on the Remote reconnects it next time.");
+		Setting& pair = AddSetting(kRemote, Setting::kAction, "remote_pair", "Pair Wii Remote", "Select, then press the red sync button under the Wii Remote's battery cover. It looks for about 30 seconds. Once paired, a button on the Remote reconnects it next time.");
 		pair.get = [] { return 0.0f; };
 		pair.set = [](float) { remote_pair_start(); };
 		pair.step = [](float v, int) { return v; };
 		pair.show = [](float) { const std::string s = remote_pair_status(); return s.empty() ? std::string("Select to start") : s; };
 	}
+	Setting& bar = AddRange(kRemote, "sensor_bar", "Sensor Bar Position", "How far above or below the screen's middle the sensor bar is: pointing at the middle puts the cursor there. A Wii's are 12.5% Above and 12.5% Below.",
+		wii_sensor_bar, [](float v) { set_wii_sensor_bar(v); g_dirty = true; }, -kSensorBarMax, kSensorBarMax, 2.5f, 1);
+	bar.show = [](float v)
+	{
+		if (std::fabs(v) < 0.01f) return std::string("Centred");
+		char b[24];
+		std::snprintf(b, sizeof b, "%g%% %s", std::fabs(v), v < 0 ? "Above" : "Below");
+		return std::string(b);
+	};
+	bar.number = 130;
 	AddChoice(kControls, "input", "Player 1 Input", "What plays as the first controller: keyboard, mouse and gamepad together, or only one.",
 		{"Keyboard + Gamepad", "Gamepad", "Keyboard"},
 		[] { return index_of(kInputNames, Keys().get("Input"), 0); },
@@ -362,6 +372,7 @@ Row SettingRow(int i)
 	if (s.frac)
 	{
 		r.slider = [i] { return g_settings[i].frac(g_settings[i].get()); };
+		r.number = s.number;
 		r.slide = [i](float f) { g_settings[i].set(g_settings[i].at(f)); };
 	}
 	if (s.dropdown)

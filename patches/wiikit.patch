@@ -9980,7 +9980,7 @@ index 5726093..91ab497 100644
      }
  }
 diff --git a/runtime/video.h b/runtime/video.h
-index ecfb499..2d2a979 100644
+index ecfb499..8791e87 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
 @@ -3,7 +3,7 @@
@@ -10102,7 +10102,7 @@ index ecfb499..2d2a979 100644
  PadState video_pad();
  // A Classic Controller on each of the four channels (for a game that plays
  // with one: wpad_set_classic). Gamepads (SDL's: XInput, DualShock and
-@@ -87,16 +129,130 @@ PadState video_pad();
+@@ -87,16 +129,137 @@ PadState video_pad();
  // the mouse buttons (the key file's [Classic Controller]), merged with its
  // pad: buttons OR'd, each stick from whichever source is deflected more.
  // Buttons are KPAD's Classic bits; sticks -1..1, y up; triggers 0..1.
@@ -10150,6 +10150,13 @@ index ecfb499..2d2a979 100644
 +// ships. Off stops a rumble that is going on. A pad's rumble stays as it is.
 +bool remote_rumble_enabled();
 +void remote_set_rumble_enabled(bool on);
++// Where the sensor bar is from the screen's middle, as KPADGetSensorHeight
++// gives it: KPAD's aiming mode (on in KPADInitEx) puts the pointer's centre
++// that far from the bar, 1.25 times it in the pointer's -1..1. The Wii's
++// settings have -0.2 (above the screen, as a console ships) or 0.2 (below);
++// a port may set any between -1 and 1.
++float remote_sensor_height();
++void remote_set_sensor_height(float h);
 +// Pairing a Remote with the host's Bluetooth (wiipair.cpp): on Windows, whose
 +// own pairing can't give a Remote its PIN, remote_pair_start looks for about
 +// 30 s for a Remote whose red sync button is pressed and pairs it; elsewhere
@@ -10284,10 +10291,10 @@ index 250d419..1a12cfa 100644
      uint32_t entry = boot_disc(root.c_str(), g_sysconf_eurgb60);
 diff --git a/runtime/wiimote.cpp b/runtime/wiimote.cpp
 new file mode 100644
-index 0000000..423274d
+index 0000000..52cde13
 --- /dev/null
 +++ b/runtime/wiimote.cpp
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,655 @@
 +// wiikit runtime — real Wii Remotes, read through the host's HID (SDL's hidapi).
 +//
 +// A Remote paired with the host over Bluetooth is a HID device of Nintendo's
@@ -10322,8 +10329,9 @@ index 0000000..423274d
 +// camera with y down (the camera's x grows to the left and its y upward as it
 +// sees the room, so the midpoint's offset from the centre is where the Remote
 +// points; checked with a Remote), turned back by the tilt of the line through
-+// the two dots (the acc's roll only says which way up). With one dot seen, the
-+// other is where it was last from it.
++// the two dots (the acc's roll only says which way up), its centre the sensor
++// height from the bar as in KPAD's aiming mode. With one dot seen, the other
++// is where it was last from it.
 +//
 +// WIIKIT_REMOTES=0        no real Remotes are looked for
 +// WIIKIT_REMOTE_GAIN=G    the pointer's travel: G times the camera's (1)
@@ -10365,6 +10373,9 @@ index 0000000..423274d
 +constexpr float kCamFovX = 0.72f;                    // radians across the camera's width, about 41 degrees
 +constexpr float kBarWidth = 0.2f;                    // metres between the sensor bar's two clusters
 +constexpr float kTau = 6.28318531f;
++// KPAD's aiming mode: the pointer's centre is the sensor height (in the camera's half widths)
++// from the bar, and KPAD's pointer is 1.25 of those across (its projection's sqrt(1 + 0.75^2))
++constexpr float kKpadPosScale = 1.25f;
 +// WPAD's counts (wpad.cpp's WPADGetAccGravityUnit): 0 g at 512, a g 104 on the Remote and 200 on the Nunchuk
 +constexpr float kWpadZero = 512, kWpadUnit = 104, kWpadFsUnit = 200;
 +
@@ -10394,6 +10405,7 @@ index 0000000..423274d
 +RemoteState slots[4];                                // what the game reads, by channel
 +std::atomic<bool> rumble_want[4];
 +std::atomic<bool> rumble_allowed{true};             // remote_set_rumble_enabled: the motor runs when the game asks
++std::atomic<float> sensor_height{-0.2f};            // remote_set_sensor_height: the bar over the screen, as a Wii ships
 +std::atomic<bool> stop{false};
 +std::thread worker;
 +float gain = 1.0f, flip_x = -1.0f, flip_y = 1.0f;
@@ -10662,7 +10674,7 @@ index 0000000..423274d
 +    }
 +    float ux = dx * c + dy * s, uy = dy * c - dx * s;
 +    r.st.x = clampf(ux / (kCamW / 2) * gain * flip_x, -2, 2);
-+    r.st.y = clampf(uy / (kCamH / 2) * gain * flip_y, -2, 2);
++    r.st.y = clampf(uy / (kCamH / 2) * gain * flip_y + remote_sensor_height() * kKpadPosScale, -2, 2);
 +}
 +
 +void handle(Remote& r, const uint8_t* b, int n) {
@@ -10929,6 +10941,10 @@ index 0000000..423274d
 +
 +bool remote_rumble_enabled() { return rumble_allowed; }
 +
++float remote_sensor_height() { return sensor_height; }
++
++void remote_set_sensor_height(float h) { sensor_height = clampf(h, -1, 1); }
++
 +void remote_set_rumble_enabled(bool on) {
 +    rumble_allowed = on;
 +    if (!on)                                          // a rumble going on stops now (the thread sees it)
@@ -11134,7 +11150,7 @@ index 0000000..32ad9fa
 +
 +bool remote_pair_running() { return running; }
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
-index 7e95621..5a0fd62 100644
+index 7e95621..ad8e9bd 100644
 --- a/runtime/wpad.cpp
 +++ b/runtime/wpad.cpp
 @@ -18,6 +18,11 @@
@@ -11379,7 +11395,17 @@ index 7e95621..5a0fd62 100644
          ClassicState k = video_classic((int)chan);
          if (classic_filter) classic_filter((int)chan, k);
          st32(s + 0x60, k.buttons);                    // hold, trig, release
-@@ -264,9 +354,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+@@ -226,7 +316,8 @@ void hle_KPADReadEx(PPCContext& c) {
+     if (err) st32(err, c.r[3] ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);   // KPAD_READ_ERR_NONE / NO_CONTROLLER
+ }
+ 
+-void hle_KPADGetSensorHeight(PPCContext& c) { c.f[1] = c.ps1[1] = 0.0; }
++// KPADGetSensorHeight(chan): the pointer's centre from the sensor bar, as the bar's place sets it
++void hle_KPADGetSensorHeight(PPCContext& c) { c.f[1] = c.ps1[1] = remote_sensor_height(); }
+ 
+ // ---- WPAD's own samples ----------------------------------------------------------------------------
+ // Below KPAD a Remote's sample is a WPADStatus (0x2A bytes), a WPADFSStatus
+@@ -264,9 +355,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
          st8(s + 0x29, (uint8_t)WPAD_ERR_NO_CONTROLLER);
          return dev;
      }
@@ -11404,7 +11430,7 @@ index 7e95621..5a0fd62 100644
      if (dev == WPAD_DEV_FREESTYLE) {                  // fsAccX, Y, Z (s16), fsStickX, Y (s8): held still
          st16(s + 0x2A, 512);
          st16(s + 0x2C, (uint16_t)(512 - kFsAcc1g));
-@@ -325,7 +428,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
+@@ -325,7 +429,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
      st32(info + 0x08, device(chan) != WPAD_DEV_CORE);
      st32(info + 0x0C, 0);
      st32(info + 0x10, 0);
@@ -11414,7 +11440,7 @@ index 7e95621..5a0fd62 100644
      st8(info + 0x15, (uint8_t)(1u << chan));
      st8(info + 0x16, 0);
      st8(info + 0x17, 0);
-@@ -370,6 +474,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
+@@ -370,6 +475,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
  void wpad_set_classic(bool on) { classic_game = on; }
  void wpad_set_nunchuk(bool on) { nunchuk_game = on; }
  void wpad_set_classic_filter(WpadClassicFilter f) { classic_filter = f; }
@@ -11425,7 +11451,21 @@ index 7e95621..5a0fd62 100644
  void wpad_filter_classic(int chan, ClassicState& s) { if (classic_filter) classic_filter(chan, s); }
  
  void wpad_install() {
-@@ -432,11 +540,26 @@ void wpad_install() {
+@@ -404,9 +513,11 @@ void wpad_install() {
+     // other callbacks: accepted, never called; the previous one returned is none
+     // (the sampling callback would come at every sample: games poll instead)
+     for (const char* n : {"WPADSetSimpleSyncCallback", "WPADSetSamplingCallback", "WPADIsUsedCallbackByKPAD", "WPADIsSpeakerEnabled",
+-                          "WPADCanSendStreamData", "WPADGetSensorBarPosition", "WPADGetRadioSensitivity",
+-                          "WPADStartFastSimpleSync", "WPADStopSimpleSync", "KPADIsEnableAimingMode"})
++                          "WPADCanSendStreamData", "WPADGetRadioSensitivity",
++                          "WPADStartFastSimpleSync", "WPADStopSimpleSync"})
+         ppc_hook(n, zero);
++    ppc_hook("KPADIsEnableAimingMode", [](PPCContext& c) { c.r[3] = 1; });   // as KPADInitEx sets it
++    ppc_hook("WPADGetSensorBarPosition", [](PPCContext& c) { c.r[3] = remote_sensor_height() <= 0; });   // 1 above, 0 below
+     // anything addressed to a Remote's speaker: there is none
+     for (const char* n : {"WPADControlSpeaker", "WPADSendStreamData"})
+         ppc_hook(n, no_controller);
+@@ -432,11 +543,26 @@ void wpad_install() {
      ppc_hook("WPADIsDpdEnabled", [](PPCContext& c) { c.r[3] = c.r[3] < 4 && dpd_on[c.r[3]]; });
      ppc_hook("WPADGetDpdSensitivity", [](PPCContext& c) { c.r[3] = 3; });   // SYSCONF's IR sensitivity, as shipped
      // an accelerometer's 1 g in its own counts (x, y, z as s16), from the

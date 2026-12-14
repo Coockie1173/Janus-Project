@@ -82,7 +82,7 @@ void save_launch_settings() {
     std::snprintf(mouse_text, sizeof mouse_text, "%.2f", mouse_sens());
     std::snprintf(ads_fov_text, sizeof ads_fov_text, "%g", ads_fov());
     std::snprintf(ads_sens_text, sizeof ads_sens_text, "%.2f", ads_sens());
-    char shake_text[16], tank_text[32];
+    char shake_text[16], tank_text[32], sensor_bar_text[16];
     std::snprintf(shake_text, sizeof shake_text, "%g", shake_scale());
     char turbo_text[16], grain_text[16];
     std::snprintf(grain_text, sizeof grain_text, "%g", film_grain());
@@ -90,12 +90,14 @@ void save_launch_settings() {
     std::snprintf(drawdist_text, sizeof drawdist_text, "%g", draw_distance());
     const char dof_text[2] = {(char)('0' + depth_of_field()), 0};
     std::snprintf(turbo_text, sizeof turbo_text, "%g", turbo());
+    std::snprintf(sensor_bar_text, sizeof sensor_bar_text, "%g", wii_sensor_bar());
     std::snprintf(tank_text, sizeof tank_text, "%d,%d,%d", tank_source(0), tank_source(1), tank_source(2));
     static const char* modes[] = {"auto", "direct", "stick"};
     std::vector<std::pair<std::string, std::string>> values = {
         {"LAUNCH_FOV", fov_text}, {"LAUNCH_MOUSE", mouse_text},
         {"LAUNCH_MOUSEMODE", modes[mouse_mode()]}, {"LAUNCH_MOUSEINVERT", mouse_invert() ? "1" : "0"},
         {"LAUNCH_ADSFOV", ads_fov_text}, {"LAUNCH_ADSSENS", ads_sens_text}, {"LAUNCH_AIMLOCK", aim_lock() ? "1" : "0"}, {"LAUNCH_MOTION", motion_controls() ? "1" : "0"}, {"LAUNCH_REMOTERUMBLE", wii_remote_rumble() ? "1" : "0"},
+        {"LAUNCH_SENSORBAR", sensor_bar_text},
         {"LAUNCH_MOUSEEVERYWHERE", mouse_everywhere() ? "1" : "0"},
         {"LAUNCH_SKIPLIST", skip_list()}, {"LAUNCH_SKIPMOVIES", skip_movies() ? "1" : "0"}, {"LAUNCH_NOTUTORIALS", no_tutorials() ? "1" : "0"}, {"LAUNCH_NOCOLOURFILTER", no_colour_filter() ? "1" : "0"},
         {"LAUNCH_NOBLOOM", no_bloom() ? "1" : "0"}, {"LAUNCH_DOF", dof_text}, {"LAUNCH_INVERTFLASH", invert_flash() ? "1" : "0"}, {"LAUNCH_GRAIN", grain_text},

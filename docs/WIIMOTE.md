@@ -19,7 +19,7 @@ cd /mnt/c/temp && unzip -o ~/Janus-Project/build/Janus-Project-win64.zip   # kee
 
 Pairing through Settings > Bluetooth & devices > Add device doesn't work on Windows 11: the dialog asks for a PIN and won't take an empty one. (The PIN the Remote really wants is the PC's Bluetooth address as raw bytes, which can't be typed.) A Remote that shows up there as **"Not connected"** is paired but asleep, and the game can't see it.
 
-**In the game (easiest):** F1 > Control Settings > **Pair Wii Remote**, select it, then press the **red sync button** under the Remote's battery cover. It searches for about 30 seconds, forgets a stale pairing of the Remote by itself, and pairs it with the right PIN, the way Dolphin does it (`wiikit/runtime/wiipair.cpp`). The row shows how it's going, and `run.log` has the details on lines starting with `wiipair:`. If it says "Connected ... (not paired)", the Remote works until it switches off; pair it again later for a lasting pairing.
+**In the game (easiest):** F1 > Control Settings > Wii Remote Settings > **Pair Wii Remote**, select it, then press the **red sync button** under the Remote's battery cover. It searches for about 30 seconds, forgets a stale pairing of the Remote by itself, and pairs it with the right PIN, the way Dolphin does it (`wiikit/runtime/wiipair.cpp`). The row shows how it's going, and `run.log` has the details on lines starting with `wiipair:`. If it says "Connected ... (not paired)", the Remote works until it switches off; pair it again later for a lasting pairing.
 
 Without the game, first remove the Remote from Bluetooth & devices if it's listed. Then use one of these:
 
@@ -45,13 +45,15 @@ Paired with the red sync button and the right PIN, the Remote remembers the PC, 
 
 `run.log` in the install folder says what was found, on lines starting with `wiimote:`.
 
-Rumble can be turned off in F1 > Control Settings > **Wii Remote Rumble** (kept in `settings.env` as `LAUNCH_REMOTERUMBLE`; `GE_REMOTE_RUMBLE=0` does it for one start). A gamepad's rumble isn't affected.
+Rumble can be turned off in F1 > Control Settings > Wii Remote Settings > **Wii Remote Rumble** (kept in `settings.env` as `LAUNCH_REMOTERUMBLE`; `GE_REMOTE_RUMBLE=0` does it for one start). A gamepad's rumble isn't affected.
+
+F1 > Control Settings > Wii Remote Settings > **Sensor Bar Position** says how far above or below the screen's middle the sensor bar is, so that pointing at the middle of the screen puts the cursor there. It starts at 12.5% Above, a Wii's setting for a bar on top of the TV (12.5% Below is its bar under the TV). Point at the middle and slide it until the cursor sits there. It's kept in `settings.env` as `LAUNCH_SENSORBAR`, in percent of the screen's height (less than 0 above).
 
 ## Troubleshooting
 
 | `run.log` says | Meaning |
 |---|---|
-| `Nintendo's HID devices: none` | Windows has no Remote connected right now (it's "Not connected" there). Pair it again (F1 > Control Settings > Pair Wii Remote). |
+| `Nintendo's HID devices: none` | Windows has no Remote connected right now (it's "Not connected" there). Pair it again (F1 > Control Settings > Wii Remote Settings > Pair Wii Remote). |
 | `a Wii Remote that can't be opened` | Another program has it, often Dolphin. Close it. |
 | `report XX couldn't be sent`, `stopped answering while it was set up` | The Remote doesn't take the way commands are sent. Some Remotes need Windows's other send method (Dolphin falls back to it); not done in the code yet. |
 | `the IR camera didn't take its setup`, or no pointer | No IR: check the sensor bar is powered and in front of the Remote. |
