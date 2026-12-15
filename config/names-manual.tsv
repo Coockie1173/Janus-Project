@@ -33,6 +33,15 @@ addr	name	evidence
 80504460	KPADGetSensorHeight	returns float +0x128 of the channel's KPAD work
 80508530	KPADDisableDPD	stores 0 in byte +0x642 of the channel's KPAD work
 80508550	KPADEnableDPD	stores 1 in byte +0x642 of the channel's KPAD work
+804EF9C0	WPADGetStatus	b WUDGetStatus (80501870): the Bluetooth stack's state, byte 806B0E88; KPADInitEx and KPADiRead ask it
+804EF9B0	WPADRegisterAllocator	b WUDRegisterAllocator (80501610): stores the alloc and free at 806B0E74 and 806B0E78; the game calls it before KPADInit
+804F0AD0	WPADGetAccGravityUnit	(chan, type, s16* out): one minus zero of the calibration in the channel's control block (+0x874.. the Remote's, type 0; the Nunchuk's, type 1); KPAD's sampling callback takes 1 / it per axis
+804F6780	WPADSetCallbackByKPAD	stores r3 in the WPAD global at r13-0x4020; KPADInitEx and fn_80508280 call it
+804F4890	WPADGetMplsStatus	(chan): byte +0x906 of the control block when +0x905 is a MotionPlus mode (0xFA, 0xFB..0xFD), else 0; KPAD's sampling callback and KPADInitEx ask it
+804F4660	WPADStartMplsCalibration	(chan, 0, cb): MotionPlus calibration from KPAD's sampling callback, only with a MotionPlus (WPADProbe type 3)
+804F5A70	WPADSetMplsMode	(chan, mode, cb): from KPAD's sampling callback when the MotionPlus mode it wants (+0x676 of its work) isn't the Remote's
+804F5DE0	WPADGetMplsCalibration	(chan, out, out2): copies +0x8A0.. of the control block; KPAD's MotionPlus code (8050ABC0)
+804F7F10	WPADiParseCalibration	(chan, 0): the Remote's calibration memory (+0xB6C of its control block: the camera's 4 points in 11-byte blocks at 0x00, the accelerometer's at 0x16, each checked by sum + 0x55) into the control block (+0x854.., +0x874..) and the camera's correction at 806B0720 (offset x, y, centre x, y, turn; 4 floats each by channel), which fn_804FA940 applies to each dot; defaults where a checksum fails
 80504260	KPADSetPosParam	(chan, f1 play radius, f2 sensitivity): stores them at +0xF0 and +0xF4 of the channel's KPAD work; the game calls it with 0.05 and 1.0 for each channel after KPADInit (802999C4)
 802929A0	ge_frame_tick	called in a loop by main; OSGetTime against the next frame's time (-0x5098(r13)), the period (-0x50a8) recomputed from the current rate (float -0x7134) kept between the words at -0x7140 and -0x713C (both 30, set at 80010A8C)
 804BBE30	OSSleepTicks	(OSTime): OSCreateAlarm on the stack, OSSetAlarmTag with the current thread (800000E4), OSSetAlarm with a handler, OSSuspendThread, OSCancelAlarm, between OSDisableInterrupts and OSRestoreInterrupts; in OSThread.c's range

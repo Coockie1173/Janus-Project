@@ -4060,7 +4060,7 @@ index 7943c4d..a51bb61 100644
  }
  
 diff --git a/runtime/hooks.txt b/runtime/hooks.txt
-index 8463d7e..e2acffc 100644
+index 8463d7e..70c4df6 100644
 --- a/runtime/hooks.txt
 +++ b/runtime/hooks.txt
 @@ -1,5 +1,6 @@
@@ -4070,6 +4070,17 @@ index 8463d7e..e2acffc 100644
  # Names the executable lacks are skipped, so this list serves every game.
  
  # the OS: guest threads run on host threads, one at a time (os.cpp)
+@@ -65,6 +66,10 @@ WPADGetRadioSensitivity
+ WPADGetInfoAsync
+ WPADGetInfo            # WPADGetInfoAsync, then asleep until the Remote answers
+ WPADSaveConfig
++WPADGetMplsStatus      # MotionPlus, which KPADs of 2009 on ask after: none here (no symbol names
++WPADStartMplsCalibration  # these in some games; ports name them)
++WPADSetMplsMode
++WPADGetMplsCalibration
+ KPADInit
+ KPADInitEx             # KPADInit's body; games of 2010 call it directly
+ KPADReset
 diff --git a/runtime/hw.cpp b/runtime/hw.cpp
 index c53d227..4ebd5ef 100644
 --- a/runtime/hw.cpp
@@ -6509,7 +6520,7 @@ index 99351d5..c055cc0 100644
  static inline void ps_set(PPCContext& c, int d, double a, double b) { c.f[d] = rs(a); c.ps1[d] = rs(b); }
 +static inline void ps_put(PPCContext& c, int d, double a, double b) { c.f[d] = a; c.ps1[d] = b; }
 diff --git a/runtime/rt.h b/runtime/rt.h
-index 75fec5e..4839c02 100644
+index 75fec5e..ee62d61 100644
 --- a/runtime/rt.h
 +++ b/runtime/rt.h
 @@ -4,8 +4,12 @@
@@ -6632,7 +6643,7 @@ index 75fec5e..4839c02 100644
  void hw_run_locked(const std::function<void()>& fn);   // run fn holding the hardware lock
  
  // ---- the hardware (hw.cpp) -----------------------------------------------------------
-@@ -104,8 +182,29 @@ void wpad_set_classic(bool on);
+@@ -104,8 +182,36 @@ void wpad_set_classic(bool on);
  void wpad_set_nunchuk(bool on);
  void wpad_set_classic_filter(WpadClassicFilter f);
  void wpad_filter_classic(int chan, ClassicState& s);  // the port's filter, if it has one
@@ -6652,6 +6663,13 @@ index 75fec5e..4839c02 100644
 +void wpad_set_roll(WpadRoll f);
 +// Which channels hold a controller, instead of the host's pads (the same every run).
 +void wpad_set_presence(bool (*fn)(uint32_t chan));
++// WPAD's correction of a real Remote's camera dots from its calibration (the
++// game's own code works it out, as on a console): where the game's WPAD has
++// it, its parse (the SDK's, (chan, 0): the calibration memory at +0xB6C of the
++// channel's control block into the five values), the control blocks' pointers
++// (by channel), the blocks (the first, and from one to the next) and the five
++// values (offset x, y, centre x, y, turn: four floats each, by channel)
++void wpad_set_dpd_calibration(uint32_t parse, uint32_t blocks_ptr, uint32_t blocks, uint32_t block_size, uint32_t values);
  
  // ---- audio (ax.cpp, audio.cpp) --------------------------------------------------------
 +// Muted, nothing is played and what was queued is dropped. With fade the
@@ -6662,7 +6680,7 @@ index 75fec5e..4839c02 100644
  void ax_command_list(uint32_t addr);               // the AX micro-code: mix one frame
  uint8_t aram_read(uint32_t addr);                  // the GameCube's ARAM (hw.cpp), where its AX reads samples
  bool ax_load_coefs(const char* dir);               // dsp_coef.bin: the polyphase resampler's table
-@@ -113,6 +212,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
+@@ -113,6 +219,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
  // A block the AI DMA starts playing: frames of big-endian 16-bit stereo,
  // right then left, as the Wii's AI reads them.
  void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate);
@@ -6674,7 +6692,7 @@ index 75fec5e..4839c02 100644
  
  // ---- SYSCONF (sysconf.cpp) -----------------------------------------------------------
  // Writes the NAND's /shared2/sys/SYSCONF if it has none, sets what the
-@@ -123,6 +227,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
+@@ -123,6 +234,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
  
  // ---- IOS (ios.cpp) ------------------------------------------------------------------
  void ios_init(const char* disc_root, const char* nand_root);
@@ -6688,7 +6706,7 @@ index 75fec5e..4839c02 100644
  void ios_ipc_write(uint32_t reg, uint32_t v);      // 0xCD000000-0xCD00000C
  uint32_t ios_ipc_read(uint32_t reg);
  void ios_irq_flag_clear(uint32_t v);               // 0xCD000030
-@@ -131,3 +242,69 @@ uint32_t ios_irq_flags();
+@@ -131,3 +249,69 @@ uint32_t ios_irq_flags();
  uint32_t ios_irq_mask();
  std::chrono::steady_clock::time_point ios_tick();  // replies now due delivered; when the next is
  void hw_cpu_idle();                               // the processor idles: IOS replies are due at once
@@ -7033,7 +7051,7 @@ index 0000000..5f20bc9
 +    return true;
 +}
 diff --git a/runtime/video.cpp b/runtime/video.cpp
-index 5726093..91ab497 100644
+index 5726093..ff2d7f9 100644
 --- a/runtime/video.cpp
 +++ b/runtime/video.cpp
 @@ -30,6 +30,8 @@
@@ -8651,16 +8669,16 @@ index 5726093..91ab497 100644
          glDisable(GL_BLEND);
 -        glDisable(GL_COLOR_LOGIC_OP);
 +        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    }
++    if (scene) {
++        glDepthMask(GL_TRUE);
++        glClearDepth(1.0);
++        glClear(GL_DEPTH_BUFFER_BIT);
      }
 -    // GX's front faces are clockwise on screen: counter-clockwise for GL,
 -    // whose y runs the other way over the same rows
 -    if (tri && cull) { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); }
 -    else glDisable(GL_CULL_FACE);
-+    if (scene) {
-+        glDepthMask(GL_TRUE);
-+        glClearDepth(1.0);
-+        glClear(GL_DEPTH_BUFFER_BIT);
-+    }
 +}
  
 -    if (xf_lo < xf_hi) {
@@ -9611,7 +9629,7 @@ index 5726093..91ab497 100644
  void video_take_mouse_motion(float& dx, float& dy) {
      std::lock_guard<std::mutex> lk(motion_mx);
      dx = motion_x; dy = motion_y;
-@@ -1473,12 +3112,52 @@ PadState video_pad() {
+@@ -1473,12 +3112,59 @@ PadState video_pad() {
      return pad;
  }
  ClassicState video_classic(int chan) {
@@ -9642,6 +9660,13 @@ index 5726093..91ab497 100644
 +    }
 +    return true;
 +}
++int video_remote_samples(int chan, RemoteSample* out, int max) {
++    if (!opt.enabled) return 0;
++    int n = remote_samples(chan, out, max);
++    if (input_blocked)                               // an overlay has the input: idle, pointing where it does
++        for (int i = 0; i < n; ++i) { out[i].buttons = 0; out[i].sx = out[i].sy = 0; }
++    return n;
++}
 +bool g_present_on_frame = false;
 +
 +// held, the window keeps the picture it shows: frames drawn meanwhile run unseen (a look ahead that's
@@ -9664,7 +9689,7 @@ index 5726093..91ab497 100644
  void video_retrace() {
      retraces.fetch_add(1);
      if (wake) SDL_SignalSemaphore(wake);
-@@ -1486,7 +3165,11 @@ void video_retrace() {
+@@ -1486,7 +3172,11 @@ void video_retrace() {
  
  // ---- the window --------------------------------------------------------------------------------
  void video_run(const char* title) {
@@ -9676,7 +9701,7 @@ index 5726093..91ab497 100644
      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-@@ -1497,16 +3180,45 @@ void video_run(const char* title) {
+@@ -1497,16 +3187,45 @@ void video_run(const char* title) {
      // fullscreen is SDL's borderless one at the desktop's mode: the other
      // windows stay, and the picture keeps its shape with bars at the sides
      int w0 = opt.window_w ? opt.window_w : (opt.widescreen ? 1280 : 960), h0 = opt.window_h ? opt.window_h : 720;
@@ -9723,7 +9748,7 @@ index 5726093..91ab497 100644
      if (debug) {
          glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
          glDebugMessageCallback(gl_debug, nullptr);
-@@ -1514,26 +3226,42 @@ void video_run(const char* title) {
+@@ -1514,26 +3233,42 @@ void video_run(const char* title) {
      wake = SDL_CreateSemaphore(0);
      load_keys(opt.keys.empty() ? std::string("keys.txt") : opt.keys);
      if (opt.scale <= 0) {
@@ -9768,7 +9793,7 @@ index 5726093..91ab497 100644
              if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
              if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
              // F11 or Alt+Enter: fullscreen and back
-@@ -1560,12 +3288,33 @@ void video_run(const char* title) {
+@@ -1560,12 +3295,33 @@ void video_run(const char* title) {
              }
          }
          auto now = Clock::now();
@@ -9805,7 +9830,7 @@ index 5726093..91ab497 100644
              gx_report();
              std::fflush(stdout);
              std::_Exit(0);
-@@ -1574,6 +3323,40 @@ void video_run(const char* title) {
+@@ -1574,6 +3330,40 @@ void video_run(const char* title) {
          {
              bool rel = want_relative && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
              if (rel != SDL_GetWindowRelativeMouseMode(win)) SDL_SetWindowRelativeMouseMode(win, rel);
@@ -9846,7 +9871,7 @@ index 5726093..91ab497 100644
              float dx = 0, dy = 0;
              SDL_GetRelativeMouseState(&dx, &dy);
              if (rel) {
-@@ -1592,12 +3375,20 @@ void video_run(const char* title) {
+@@ -1592,12 +3382,20 @@ void video_run(const char* title) {
                  double vtx = ms(g_vperf.vtx), tex = ms(g_vperf.tex), wait = ms(g_vperf.wait), draw = ms(g_vperf.draw),
                         pres = ms(g_vperf.present);
                  rt_log("perf: %.1f fps; frame %.1f ms; game thread: vertices %.1f, textures %.1f, waiting for the renderer %.1f; "
@@ -9868,7 +9893,7 @@ index 5726093..91ab497 100644
          for (int k = 0; k < 16; ++k) {
              Chunk c;
              {
-@@ -1608,7 +3399,10 @@ void video_run(const char* title) {
+@@ -1608,7 +3406,10 @@ void video_run(const char* title) {
              }
              if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
              auto te = Clock::now();
@@ -9879,7 +9904,7 @@ index 5726093..91ab497 100644
              if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
              {
                  std::lock_guard<std::mutex> lk(qmx);
-@@ -1619,15 +3413,98 @@ void video_run(const char* title) {
+@@ -1619,15 +3420,98 @@ void video_run(const char* title) {
              q_space.notify_all();
              busy = true;
              if (retraces.load() != seen) break;
@@ -9980,7 +10005,7 @@ index 5726093..91ab497 100644
      }
  }
 diff --git a/runtime/video.h b/runtime/video.h
-index ecfb499..a8600e6 100644
+index ecfb499..556d755 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
 @@ -3,7 +3,7 @@
@@ -10102,7 +10127,7 @@ index ecfb499..a8600e6 100644
  PadState video_pad();
  // A Classic Controller on each of the four channels (for a game that plays
  // with one: wpad_set_classic). Gamepads (SDL's: XInput, DualShock and
-@@ -87,16 +129,141 @@ PadState video_pad();
+@@ -87,16 +129,164 @@ PadState video_pad();
  // the mouse buttons (the key file's [Classic Controller]), merged with its
  // pad: buttons OR'd, each stick from whichever source is deflected more.
  // Buttons are KPAD's Classic bits; sticks -1..1, y up; triggers 0..1.
@@ -10141,10 +10166,33 @@ index ecfb499..a8600e6 100644
 +};
 +// False when no real Remote is on the channel; idle while an overlay has the input.
 +bool video_remote(int chan, RemoteState& s);
++// A real Remote's data reports as WPAD gives them to KPAD (WPADStatus, with
++// the Nunchuk's WPADFSStatus), for the game's own KPAD to work out as on a
++// console (wpad.cpp): buttons in WPAD's bits (C and Z the Nunchuk's); acc in
++// counts from 0 g along the Remote's own axes, 1 g the 104 (Nunchuk 200) that
++// WPADGetAccGravityUnit gives; the camera's dots as WPAD has them, x
++// 0..1023 as reported and y 0..767 turned over, size 0 where there is none; the stick from its
++// centre, in its own counts.
++struct RemoteSample {
++    uint16_t buttons = 0;
++    int16_t acc[3] = {}, nacc[3] = {};
++    int16_t dot_x[4] = {}, dot_y[4] = {};
++    uint16_t dot_size[4] = {};
++    int8_t sx = 0, sy = 0;
++    bool nunchuk = false;
++};
++// The channel's reports since the last call, oldest first, at most max (the
++// newest kept); buttons and the stick idle while an overlay has the input.
++int video_remote_samples(int chan, RemoteSample* out, int max);
 +// wiimote.cpp's own: started by the window (video_run), off with WIIKIT_REMOTES=0
 +bool remote_enabled();
 +void remote_start();
 +bool remote_state(int chan, RemoteState& s);
++int remote_samples(int chan, RemoteSample* out, int max);
++// The channel's Remote's calibration memory as WPAD reads it, EEPROM 0x00..0x29
++// (the IR camera's in two copies of 11 bytes, then the accelerometer's); false
++// until it has been read
++bool remote_eeprom(int chan, uint8_t out[42]);
 +void remote_rumble(int chan, bool on);
 +// Whether a real Remote's motor runs when the game asks: on, as a console
 +// ships. Off stops a rumble that is going on. A pad's rumble stays as it is.
@@ -10295,10 +10343,10 @@ index 250d419..1a12cfa 100644
      uint32_t entry = boot_disc(root.c_str(), g_sysconf_eurgb60);
 diff --git a/runtime/wiimote.cpp b/runtime/wiimote.cpp
 new file mode 100644
-index 0000000..4fe3d71
+index 0000000..0ad11c5
 --- /dev/null
 +++ b/runtime/wiimote.cpp
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,742 @@
 +// wiikit runtime — real Wii Remotes, read through the host's HID (SDL's hidapi).
 +//
 +// A Remote paired with the host over Bluetooth is a HID device of Nintendo's
@@ -10408,6 +10456,7 @@ index 0000000..4fe3d71
 +    bool pair_known = false;
 +    Clock::time_point seen_at;                       // when any of the bar was last seen
 +    float pos_x = 0, pos_y = 0;                      // the pointer, KPAD's position before the clamp
++    RemoteSample smp;                                // the report as WPAD gives it (remote_samples)
 +    float mid_x = kCamW / 2, mid_y = kCamH / 2;      // the last midpoint
 +    int logged_seen = -1, logged_ends = -1;          // WIIKIT_REMOTE_LOG: the dots last logged, and the ends made of them
 +    RemoteState st;
@@ -10415,6 +10464,10 @@ index 0000000..4fe3d71
 +
 +std::mutex slots_mx;
 +RemoteState slots[4];                                // what the game reads, by channel
++std::vector<RemoteSample> queued[4];                // and its reports since it last took them (remote_samples)
++uint8_t eeprom[4][42];                              // its calibration memory (remote_eeprom), when read
++bool eeprom_read[4] = {};
++constexpr size_t kQueueMax = 64;                    // more than a game reads between frames: the oldest go
 +std::atomic<bool> rumble_want[4];
 +std::atomic<float> play_radius[4] = {0, 0, 0, 0}, pos_sensitivity[4] = {1, 1, 1, 1};   // remote_set_pos_param, as KPADInitEx sets them
 +std::atomic<bool> rumble_allowed{true};             // remote_set_rumble_enabled: the motor runs when the game asks
@@ -10428,6 +10481,14 @@ index 0000000..4fe3d71
 +    if (r.chan < 0) return;
 +    std::lock_guard<std::mutex> lk(slots_mx);
 +    slots[r.chan] = r.st;
++}
++
++void publish_sample(const Remote& r) {
++    if (r.chan < 0) return;
++    std::lock_guard<std::mutex> lk(slots_mx);
++    auto& q = queued[r.chan];
++    if (q.size() >= kQueueMax) q.erase(q.begin());
++    q.push_back(r.smp);
 +}
 +
 +// ---- reports out ---------------------------------------------------------------------------------
@@ -10529,6 +10590,7 @@ index 0000000..4fe3d71
 +    accel(r.acc, raw, g);
 +    to_kpad(g, r.st.acc);
 +    to_wpad(g, r.st.acc_raw, kWpadUnit);
++    for (int i = 0; i < 3; ++i) r.smp.acc[i] = (int16_t)std::lround(clampf(g[i] * kWpadUnit, -32768, 32767));
 +    // the roll, while the Remote is near enough still and not pointed up or down
 +    float kx = r.st.acc[0], ky = r.st.acc[1], m = std::sqrt(kx * kx + ky * ky + r.st.acc[2] * r.st.acc[2]);
 +    if (m > 0.8f && m < 1.2f && kx * kx + ky * ky > 0.25f) {
@@ -10557,6 +10619,9 @@ index 0000000..4fe3d71
 +    accel(r.nacc, raw, g);
 +    to_kpad(g, r.st.nacc);
 +    to_wpad(g, r.st.nacc_raw, kWpadFsUnit);
++    for (int i = 0; i < 3; ++i) r.smp.nacc[i] = (int16_t)std::lround(clampf(g[i] * kWpadFsUnit, -32768, 32767));
++    r.smp.sx = (int8_t)std::lround(clampf(d[0], -128, 127));
++    r.smp.sy = (int8_t)std::lround(clampf(d[1], -128, 127));
 +    if (!(e[5] & 0x01)) r.st.buttons |= 0x2000;      // Z (0: pressed), KPAD's bit
 +    if (!(e[5] & 0x02)) r.st.buttons |= 0x4000;      // C
 +}
@@ -10737,18 +10802,37 @@ index 0000000..4fe3d71
 +    int ext_at = id == 0x32 || id == 0x34 ? 3 : id == 0x35 ? 6 : id == 0x36 ? 13 : id == 0x37 ? 16 : 0;
 +    if (acc && n >= 6) remote_accel(r, b);
 +    Dot dots[4];
-+    if (id == 0x37 && n >= 16) pointer(r, dots, ir_basic(b + 6, dots));
-+    else if (id == 0x36 && n >= 13) pointer(r, dots, ir_basic(b + 3, dots));
-+    else if (id == 0x33 && n >= 18) pointer(r, dots, ir_extended(b + 6, dots));
++    int seen = id == 0x37 && n >= 16 ? ir_basic(b + 6, dots) : id == 0x36 && n >= 13 ? ir_basic(b + 3, dots)
++             : id == 0x33 && n >= 18 ? ir_extended(b + 6, dots) : -1;
++    if (seen >= 0) pointer(r, dots, seen);
 +    else r.st.dots = 0;
 +    if (ext_at && n >= ext_at + 6) nunchuk(r, b + ext_at);
++    // the report as WPAD gives it: the dots as the camera reports them but for y, which WPAD
++    // turns over (767 - y: KPAD then has up as the camera's y, checked with a Remote), and 12
++    // the size of each seen, as WPAD gives a dot of the basic report (which has no size)
++    r.smp.buttons = (uint16_t)r.st.buttons;
++    r.smp.nunchuk = r.nunchuk;
++    for (int i = 0; i < 4; ++i) {
++        bool here = i < seen;
++        r.smp.dot_x[i] = here ? (int16_t)dots[i].x : 0;
++        r.smp.dot_y[i] = here ? (int16_t)(kCamH - 1 - dots[i].y) : 0;
++        r.smp.dot_size[i] = here ? 12 : 0;
++    }
 +    publish(r);
++    if (acc) publish_sample(r);
 +    // someone else set the mode (hid-wiimote): ours again, once a second at most
 +    if (id != kDataMode && Clock::now() - r.mode_asked > milliseconds(1000)) r.mode_lost = true;
 +}
 +
 +// ---- setting up ------------------------------------------------------------------------------------
 +void read_calibration(Remote& r) {
++    // the whole of WPAD's: the camera's calibration (0x00, two copies) and the accelerometer's
++    uint8_t all[42];
++    if (read_mem(r, 0x0000, all, sizeof all, false)) {
++        std::lock_guard<std::mutex> lk(slots_mx);
++        std::memcpy(eeprom[r.chan], all, sizeof all);
++        eeprom_read[r.chan] = true;
++    }
 +    uint8_t c[10];
 +    if (!read_mem(r, kCalibration, c, sizeof c, false)) { rt_log("wiimote: channel %d: no calibration read, a typical Remote's", r.chan + 1); return; }
 +    Axes a;
@@ -10881,6 +10965,8 @@ index 0000000..4fe3d71
 +    {
 +        std::lock_guard<std::mutex> lk(slots_mx);
 +        slots[r->chan] = RemoteState{};
++        queued[r->chan].clear();
++        eeprom_read[r->chan] = false;
 +    }
 +    remotes.erase(std::find(remotes.begin(), remotes.end(), r));
 +    delete r;
@@ -10954,6 +11040,24 @@ index 0000000..4fe3d71
 +        stop = true;
 +        if (worker.joinable()) worker.join();
 +    });
++}
++
++bool remote_eeprom(int chan, uint8_t out[42]) {
++    if (chan < 0 || chan >= 4) return false;
++    std::lock_guard<std::mutex> lk(slots_mx);
++    if (!eeprom_read[chan]) return false;
++    std::memcpy(out, eeprom[chan], 42);
++    return true;
++}
++
++int remote_samples(int chan, RemoteSample* out, int max) {
++    if (chan < 0 || chan >= 4 || max <= 0) return 0;
++    std::lock_guard<std::mutex> lk(slots_mx);
++    auto& q = queued[chan];
++    int n = (int)std::min(q.size(), (size_t)max);
++    std::copy(q.end() - n, q.end(), out);
++    q.clear();
++    return n;
 +}
 +
 +bool remote_state(int chan, RemoteState& s) {
@@ -11185,7 +11289,7 @@ index 0000000..32ad9fa
 +
 +bool remote_pair_running() { return running; }
 diff --git a/runtime/wpad.cpp b/runtime/wpad.cpp
-index 7e95621..e7ea078 100644
+index 7e95621..ee8ce3c 100644
 --- a/runtime/wpad.cpp
 +++ b/runtime/wpad.cpp
 @@ -18,6 +18,11 @@
@@ -11200,7 +11304,15 @@ index 7e95621..e7ea078 100644
  // A game that plays with the Classic Controller (wpad_set_classic) finds one
  // on each channel that has a Classic from video.cpp (video_classic: channel 0
  // the keyboard and the first pad, the others the pads plugged in), in the
-@@ -51,7 +56,10 @@ constexpr uint8_t WPAD_FMT_CORE_ACC_DPD = 2, WPAD_FMT_FREESTYLE_ACC_DPD = 5, WPA
+@@ -40,6 +45,7 @@
+ #include "video.h"
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace {
+@@ -51,25 +57,55 @@ constexpr uint8_t WPAD_FMT_CORE_ACC_DPD = 2, WPAD_FMT_FREESTYLE_ACC_DPD = 5, WPA
  uint32_t kpad_status_size = 0xF0;                   // the SDK's KPADStatus: 0xF0 in later SDKs, 0x84 in 2006-07's
  bool classic_game = false;
  bool nunchuk_game = false;                          // a Nunchuk on channel 0's Remote
@@ -11211,7 +11323,8 @@ index 7e95621..e7ea078 100644
  bool motor_enabled = true;                          // SYSCONF's BT.MOT: rumble on, as a console ships
  
  void ret(PPCContext& c, uint32_t v) { c.r[3] = v; }
-@@ -59,17 +67,43 @@ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u);
+ void stf(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); st32(a, u); }
++float ldf(uint32_t a) { uint32_t u = ld32(a); float f; std::memcpy(&f, &u, 4); return f; }
  
  // ---- what each channel holds ------------------------------------------------------------------
  // A Remote on channel 0 always; with the Classic, a Remote holding one
@@ -11256,7 +11369,7 @@ index 7e95621..e7ea078 100644
      if (!classic_game) return chan == 0;
      return video_classic((int)chan).connected;
  }
-@@ -79,6 +113,7 @@ struct Channel {
+@@ -79,6 +115,7 @@ struct Channel {
      uint32_t kpad_connect_cb = 0, wpad_connect_cb = 0, extension_cb = 0;
      uint64_t since = 0;                              // the time base when a connect callback was registered
      bool told = false, told_present = false;         // what the game was last told
@@ -11264,7 +11377,7 @@ index 7e95621..e7ea078 100644
  };
  Channel chans[4];
  constexpr uint64_t kSettle = 243000000 / 4 / 5;      // 0.2 s of the time base
-@@ -107,17 +142,28 @@ void deliver(const PPCContext& c) {
+@@ -107,17 +144,28 @@ void deliver(const PPCContext& c) {
      delivering = true;
      for (int i = 0; i < ndone; ++i) call(c, done[i].cb, done[i].chan, (uint32_t)done[i].result);
      ndone = 0;
@@ -11295,7 +11408,7 @@ index 7e95621..e7ea078 100644
          int32_t reason = here ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER;
          rt_log("wpad: channel %u %s", i + 1, !here ? "disconnected" : device(i) == WPAD_DEV_CLASSIC ? "connected, a Classic Controller attached"
                                                : device(i) == WPAD_DEV_FREESTYLE ? "connected, a Nunchuk attached" : "connected");
-@@ -151,9 +197,16 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
+@@ -151,9 +199,16 @@ void hle_WPADProbe(PPCContext& c) {                  // (chan, u32* type)
      ret(c, here ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);
  }
  
@@ -11313,7 +11426,7 @@ index 7e95621..e7ea078 100644
  // KPADRead(chan, KPADStatus* samples, len): one sample, newest first.
  // KPADReadEx(chan, samples, len, s32* err) is the same with an error out.
  void hle_KPADRead(PPCContext& c) {
-@@ -161,49 +214,86 @@ void hle_KPADRead(PPCContext& c) {
+@@ -161,49 +216,86 @@ void hle_KPADRead(PPCContext& c) {
      uint32_t chan = c.r[3], s = c.r[4], len = c.r[5];
      if (!present(chan) || !s || !len) { ret(c, 0); return; }
      Prev& pv = prev[chan];
@@ -11430,7 +11543,7 @@ index 7e95621..e7ea078 100644
          ClassicState k = video_classic((int)chan);
          if (classic_filter) classic_filter((int)chan, k);
          st32(s + 0x60, k.buttons);                    // hold, trig, release
-@@ -226,7 +316,8 @@ void hle_KPADReadEx(PPCContext& c) {
+@@ -226,7 +318,8 @@ void hle_KPADReadEx(PPCContext& c) {
      if (err) st32(err, c.r[3] ? 0 : (uint32_t)WPAD_ERR_NO_CONTROLLER);   // KPAD_READ_ERR_NONE / NO_CONTROLLER
  }
  
@@ -11440,7 +11553,7 @@ index 7e95621..e7ea078 100644
  
  // ---- WPAD's own samples ----------------------------------------------------------------------------
  // Below KPAD a Remote's sample is a WPADStatus (0x2A bytes), a WPADFSStatus
-@@ -264,9 +355,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+@@ -264,9 +357,22 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
          st8(s + 0x29, (uint8_t)WPAD_ERR_NO_CONTROLLER);
          return dev;
      }
@@ -11465,7 +11578,153 @@ index 7e95621..e7ea078 100644
      if (dev == WPAD_DEV_FREESTYLE) {                  // fsAccX, Y, Z (s16), fsStickX, Y (s8): held still
          st16(s + 0x2A, 512);
          st16(s + 0x2C, (uint16_t)(512 - kFsAcc1g));
-@@ -325,7 +429,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
+@@ -286,9 +392,144 @@ uint32_t write_status(uint32_t chan, uint32_t s) {
+     return dev;
+ }
+ 
++// ---- a real Remote through the game's own KPAD ---------------------------------------------------
++// As a console (and Dolphin, which hands a real Remote's reports to the
++// game) has it: KPADInitEx registers a sampling callback with WPAD, which
++// is called at each of a Remote's reports and copies the report (WPADRead)
++// into KPAD's ring; KPADRead makes the pointer, the sticks and the rest of
++// them. For a channel holding a real Remote the game's KPADRead runs, its
++// callback called for each report wiimote.cpp read since (the last one
++// again when there is none, as the frame rate may be above the Remote's 100
++// reports a second); other channels read as before. WIIKIT_KPAD=hle: a
++// real Remote through the KPADRead here too.
++bool native_kpad = true;
++bool in_kpad_init = false;                          // KPADInitEx's callbacks are KPAD's own
++bool kpad_ready = false;                            // KPADInitEx has run
++uint32_t sampling_cb[4] = {}, kpad_connect_cb[4] = {};   // KPAD's, registered with WPAD
++bool kpad_told[4] = {};                             // KPAD knows of a real Remote there
++const RemoteSample* feeding[4] = {};                // the report WPADRead gives while the callback runs
++RemoteSample last_sample[4];
++PPCFunc orig_kpad_read = nullptr, orig_kpad_read_ex = nullptr, orig_kpad_init_ex = nullptr, orig_kpad_sensor_height = nullptr;
++
++// a report as WPADRead gives it: WPADStatus (button, acc, four DPD objects of
++// x, y, size, trace id), dev, err; then the Nunchuk's acc and stick
++void write_sample(uint32_t chan, uint32_t s, const RemoteSample& r) {
++    uint32_t dev = r.nunchuk ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
++    for (uint32_t i = 0; i < kStatusSize[dev]; i += 2) st16(s + i, 0);
++    st16(s + 0x00, r.buttons);
++    for (int i = 0; i < 3; ++i) st16(s + 0x02 + 2 * i, (uint16_t)r.acc[i]);
++    for (uint32_t i = 0; i < 4; ++i) {
++        uint32_t o = s + 0x08 + 8 * i;
++        st16(o, (uint16_t)r.dot_x[i]);
++        st16(o + 2, (uint16_t)r.dot_y[i]);
++        st16(o + 4, r.dot_size[i]);
++        st8(o + 6, (uint8_t)i);
++    }
++    st8(s + 0x28, (uint8_t)dev);
++    st8(s + 0x29, (uint8_t)WPAD_ERR_NONE);
++    if (dev == WPAD_DEV_FREESTYLE) {
++        for (int i = 0; i < 3; ++i) st16(s + 0x2A + 2 * i, (uint16_t)r.nacc[i]);
++        st8(s + 0x30, (uint8_t)r.sx);
++        st8(s + 0x31, (uint8_t)r.sy);
++    }
++    (void)chan;
++}
++
+ void hle_WPADRead(PPCContext& c) {                   // (chan, void* status)
+     deliver(c);
+-    if (c.r[3] < 4 && c.r[4]) write_status(c.r[3], c.r[4]);
++    uint32_t chan = c.r[3];
++    if (chan >= 4 || !c.r[4]) return;
++    if (feeding[chan]) write_sample(chan, c.r[4], *feeding[chan]);
++    else write_status(chan, c.r[4]);
++}
++
++// KPAD's work for a channel, where KPADGetSensorHeight reads it (r3 on its
++// return), and the centre and scale aiming mode puts there (+0x124, +0x128,
++// +0x12C: KPAD's sampling callback works them out from WPADGetSensorBarPosition,
++// 0.2 above or below): from the menu's sensor bar instead, as KPAD works them
++// out, sqrt(1 + 0.75^2) / max(1 + |x|, 0.75 + |y|) the scale
++void set_centre(PPCContext& c, uint32_t chan) {
++    if (!orig_kpad_sensor_height) return;
++    PPCContext e = c;
++    e.r[3] = chan;
++    orig_kpad_sensor_height(e);
++    uint32_t work = e.r[3];
++    if (!ld8(work + 0x649)) return;                  // aiming mode off: no centre
++    float h = remote_sensor_height();
++    stf(work + 0x124, 0.0f);
++    stf(work + 0x128, h);
++    stf(work + 0x12C, 1.25f / std::max(1.0f, 0.75f + std::fabs(h)));
++}
++
++// WPAD's correction of the camera's dots, from the Remote's calibration: on a
++// console WPAD reads it from the Remote as it connects and its parse works
++// out five values; each dot it unpacks is then moved by the offset and turned
++// about the centre. Here the game's own parse is given the calibration
++// (wiimote.cpp reads it) in the channel's control block, which WPAD never
++// started leaves unused, and the five values are taken from where it puts
++// them. Without the calibration, its checksums fail and it works out WPAD's
++// defaults, as a console would.
++struct DpdCalibration { uint32_t parse = 0, blocks_ptr = 0, blocks = 0, block_size = 0, values = 0; } dpd_cal;
++float dot_fix[4][5];                                // offset x, y, centre x, y, turn
++bool dot_fix_ok[4] = {};
++
++void calibrate(PPCContext& c, uint32_t chan) {
++    dot_fix_ok[chan] = false;
++    if (!dpd_cal.parse) return;
++    uint8_t mem[42] = {};
++    const bool read = remote_eeprom((int)chan, mem);
++    uint32_t block = dpd_cal.blocks + chan * dpd_cal.block_size, at = block + 0xB80;   // the bytes: a part the parse leaves alone
++    for (int i = 0; i < 42; ++i) st8(at + i, mem[i]);
++    st32(block + 0xB6C, at);                         // the calibration it reads
++    st8(block + 0x90E, 0);
++    st32(block + 0x924, 0);                          // the accelerometer's at 0x16, a Remote's
++    st32(dpd_cal.blocks_ptr + 4 * chan, block);
++    call(c, dpd_cal.parse, chan, 0);
++    for (int i = 0; i < 5; ++i) dot_fix[chan][i] = ldf(dpd_cal.values + 0x10 * i + 4 * chan);
++    dot_fix_ok[chan] = true;
++    rt_log("wpad: channel %u: the camera's calibration (%s): offset %.1f, %.1f, centre %.1f, %.1f, turn %.4f", chan + 1,
++           read ? "the Remote's" : "none read: WPAD's defaults", dot_fix[chan][0], dot_fix[chan][1], dot_fix[chan][2], dot_fix[chan][3], dot_fix[chan][4]);
++}
++
++// a dot as WPAD leaves it: moved by the offset, then turned by -turn about the centre (cut to whole counts)
++void fix_dots(uint32_t chan, RemoteSample& s) {
++    if (!dot_fix_ok[chan]) return;
++    const float* k = dot_fix[chan];
++    const float turn = -k[4], cs = std::cos(turn), sn = std::sin(turn);
++    for (int i = 0; i < 4; ++i) {
++        if (!s.dot_size[i]) continue;
++        float dx = s.dot_x[i] + k[0] - k[2], dy = s.dot_y[i] + k[1] - k[3];
++        s.dot_x[i] = (int16_t)(k[2] + (dx * cs - dy * sn));
++        s.dot_y[i] = (int16_t)(k[3] + (dx * sn + dy * cs));
++    }
++}
++
++// the real Remote's reports through KPAD's sampling callback, then the game's KPADRead
++bool native_read(PPCContext& c, PPCFunc orig) {
++    uint32_t chan = c.r[3];
++    if (!native_kpad || !kpad_ready || !orig || chan >= 4) return false;
++    const bool here = real(chan);
++    if (here != kpad_told[chan]) {                   // KPAD's own connect callback, as WPAD calls it
++        kpad_told[chan] = here;
++        if (here) calibrate(c, chan);
++        if (kpad_connect_cb[chan]) call(c, kpad_connect_cb[chan], chan, here ? (uint32_t)WPAD_ERR_NONE : (uint32_t)WPAD_ERR_NO_CONTROLLER);
++        rt_log("wpad: channel %u: a real Remote %s the game's KPAD", chan + 1, here ? "through" : "gone from");
++    }
++    if (!here) return false;
++    RemoteSample got[32];
++    int n = video_remote_samples((int)chan, got, 32);
++    for (int i = 0; i < n; ++i) fix_dots(chan, got[i]);
++    if (n > 0) last_sample[chan] = got[n - 1];
++    else { got[0] = last_sample[chan]; n = 1; }
++    if (sampling_cb[chan])
++        for (int i = 0; i < n; ++i) {
++            feeding[chan] = &got[i];
++            call(c, sampling_cb[chan], chan, 0);
++        }
++    feeding[chan] = nullptr;
++    set_centre(c, chan);
++    orig(c);
++    return true;
+ }
+ 
+ // The data format a game asks of a Remote (WPADSetDataFormat(chan, fmt)):
+@@ -325,7 +566,8 @@ bool fill_info(uint32_t chan, uint32_t info) {
      st32(info + 0x08, device(chan) != WPAD_DEV_CORE);
      st32(info + 0x0C, 0);
      st32(info + 0x10, 0);
@@ -11475,7 +11734,7 @@ index 7e95621..e7ea078 100644
      st8(info + 0x15, (uint8_t)(1u << chan));
      st8(info + 0x16, 0);
      st8(info + 0x17, 0);
-@@ -370,6 +475,10 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
+@@ -370,17 +612,31 @@ void wpad_set_kpad_status_size(uint32_t size) { kpad_status_size = size; }
  void wpad_set_classic(bool on) { classic_game = on; }
  void wpad_set_nunchuk(bool on) { nunchuk_game = on; }
  void wpad_set_classic_filter(WpadClassicFilter f) { classic_filter = f; }
@@ -11486,32 +11745,96 @@ index 7e95621..e7ea078 100644
  void wpad_filter_classic(int chan, ClassicState& s) { if (classic_filter) classic_filter(chan, s); }
  
  void wpad_install() {
-@@ -378,7 +487,7 @@ void wpad_install() {
+     auto nop = [](PPCContext&) {};
+     auto zero = [](PPCContext& c) { c.r[3] = 0; };
      auto no_controller = [](PPCContext& c) { c.r[3] = (uint32_t)WPAD_ERR_NO_CONTROLLER; };
++    if (const char* k = std::getenv("WIIKIT_KPAD")) native_kpad = std::strcmp(k, "hle") != 0;
++    if (!native_kpad) rt_log("wpad: WIIKIT_KPAD=hle: a real Remote through wiikit's own KPADRead");
      // set-up and state
-     for (const char* n : {"WPADInit", "WPADRegisterAllocator", "WPADDisconnect", "WPADSetCallbackByKPAD", "WPADSetSpeakerVolume", "KPADInit", "KPADInitEx", "KPADReset",
+-    for (const char* n : {"WPADInit", "WPADRegisterAllocator", "WPADDisconnect", "WPADSetCallbackByKPAD", "WPADSetSpeakerVolume", "KPADInit", "KPADInitEx", "KPADReset",
 -                          "KPADSetPosParam", "KPADSetAccParam", "KPADEnableDPD", "KPADDisableDPD",
-+                          "KPADSetAccParam", "KPADEnableDPD", "KPADDisableDPD",
++    for (const char* n : {"WPADInit", "WPADRegisterAllocator", "WPADDisconnect", "WPADSetCallbackByKPAD", "WPADSetSpeakerVolume",
                            "WPADSetAutoSleepTime", "WPADResetAutoSleepTimeCount"})   // no Remote to put to sleep
          ppc_hook(n, nop);
++    if (!native_kpad)                                // KPAD's own: kept from running, as its work isn't read
++        for (const char* n : {"KPADInit", "KPADInitEx", "KPADReset", "KPADSetAccParam", "KPADEnableDPD", "KPADDisableDPD"}) ppc_hook(n, nop);
++    else                                             // its callbacks are its own, for a real Remote's reports
++        orig_kpad_init_ex = ppc_hook("KPADInitEx", [](PPCContext& c) {
++            in_kpad_init = true;
++            if (orig_kpad_init_ex) orig_kpad_init_ex(c);
++            in_kpad_init = false;
++            kpad_ready = orig_kpad_init_ex != nullptr;
++        });
      ppc_hook("WPADGetStatus", [](PPCContext& c) { c.r[3] = WPAD_STATE_SETUP; });
-@@ -404,9 +513,13 @@ void wpad_install() {
+     ppc_hook("WPADSaveConfig", [](PPCContext& c) { c.r[3] = 1; });
+     ppc_hook("WPADGetSpeakerVolume", [](PPCContext& c) { c.r[3] = 0x40; });
+@@ -394,7 +650,16 @@ void wpad_install() {
+     });
+     // connections: the callbacks are kept and called (deliver)
+     ppc_hook("KPADSetConnectCallback", [](PPCContext& c) { set_callback(c, &Channel::kpad_connect_cb, true); });
+-    ppc_hook("WPADSetConnectCallback", [](PPCContext& c) { set_callback(c, &Channel::wpad_connect_cb, true); });
++    ppc_hook("WPADSetConnectCallback", [](PPCContext& c) {
++        if (in_kpad_init && c.r[3] < 4) { kpad_connect_cb[c.r[3]] = c.r[4]; ret(c, 0); return; }   // KPAD's: for a real Remote
++        set_callback(c, &Channel::wpad_connect_cb, true);
++    });
++    // the sampling callback, KPAD's: called at a real Remote's reports (native_read)
++    ppc_hook("WPADSetSamplingCallback", [](PPCContext& c) {
++        uint32_t chan = c.r[3], old = chan < 4 ? sampling_cb[chan] : 0;
++        if (chan < 4) sampling_cb[chan] = c.r[4];
++        ret(c, old);
++    });
+     ppc_hook("WPADSetExtensionCallback", [](PPCContext& c) { set_callback(c, &Channel::extension_cb, false); });
+     vi_retrace = ppc_hook("__VIRetraceHandler", [](PPCContext& c) {
+         PPCContext saved = c;
+@@ -402,11 +667,21 @@ void wpad_install() {
+         deliver(saved);
+     });
      // other callbacks: accepted, never called; the previous one returned is none
-     // (the sampling callback would come at every sample: games poll instead)
-     for (const char* n : {"WPADSetSimpleSyncCallback", "WPADSetSamplingCallback", "WPADIsUsedCallbackByKPAD", "WPADIsSpeakerEnabled",
+-    // (the sampling callback would come at every sample: games poll instead)
+-    for (const char* n : {"WPADSetSimpleSyncCallback", "WPADSetSamplingCallback", "WPADIsUsedCallbackByKPAD", "WPADIsSpeakerEnabled",
 -                          "WPADCanSendStreamData", "WPADGetSensorBarPosition", "WPADGetRadioSensitivity",
 -                          "WPADStartFastSimpleSync", "WPADStopSimpleSync", "KPADIsEnableAimingMode"})
++    for (const char* n : {"WPADSetSimpleSyncCallback", "WPADIsUsedCallbackByKPAD", "WPADIsSpeakerEnabled",
 +                          "WPADCanSendStreamData", "WPADGetRadioSensitivity",
 +                          "WPADStartFastSimpleSync", "WPADStopSimpleSync"})
          ppc_hook(n, zero);
-+    ppc_hook("KPADIsEnableAimingMode", [](PPCContext& c) { c.r[3] = 1; });   // as KPADInitEx sets it
-+    // KPADSetPosParam(chan, play radius, sensitivity): how a real Remote's pointer follows its dots
-+    ppc_hook("KPADSetPosParam", [](PPCContext& c) { remote_set_pos_param((int)c.r[3], (float)c.f[1], (float)c.f[2]); });
++    if (!native_kpad) {                              // KPAD's own work isn't read: answered as it would be
++        ppc_hook("KPADIsEnableAimingMode", [](PPCContext& c) { c.r[3] = 1; });   // as KPADInitEx sets it
++        // KPADSetPosParam(chan, play radius, sensitivity): how a real Remote's pointer follows its dots
++        ppc_hook("KPADSetPosParam", [](PPCContext& c) { remote_set_pos_param((int)c.r[3], (float)c.f[1], (float)c.f[2]); });
++    }
++    // MotionPlus (KPADs of 2009 on ask): none is attached, a request is done at once
++    ppc_hook("WPADGetMplsStatus", zero);
++    for (const char* n : {"WPADStartMplsCalibration", "WPADSetMplsMode"})   // (chan, x, cb)
++        ppc_hook(n, [](PPCContext& c) { finish_later(c.r[5], c.r[3], WPAD_ERR_NONE); ret(c, WPAD_ERR_NONE); });
++    ppc_hook("WPADGetMplsCalibration", nop);
 +    ppc_hook("WPADGetSensorBarPosition", [](PPCContext& c) { c.r[3] = remote_sensor_height() <= 0; });   // 1 above, 0 below
      // anything addressed to a Remote's speaker: there is none
      for (const char* n : {"WPADControlSpeaker", "WPADSendStreamData"})
          ppc_hook(n, no_controller);
-@@ -432,11 +545,26 @@ void wpad_install() {
+@@ -422,9 +697,18 @@ void wpad_install() {
+         ret(c, fill_info(c.r[3], c.r[4]) ? WPAD_ERR_NONE : (uint32_t)WPAD_ERR_NO_CONTROLLER);
+     });
+     ppc_hook("WPADProbe", hle_WPADProbe);
+-    ppc_hook("KPADRead", hle_KPADRead);
+-    ppc_hook("KPADReadEx", hle_KPADReadEx);
+-    ppc_hook("KPADGetSensorHeight", hle_KPADGetSensorHeight);
++    orig_kpad_read = ppc_hook("KPADRead", [](PPCContext& c) {
++        deliver(c);
++        if (!native_read(c, orig_kpad_read)) hle_KPADRead(c);
++    });
++    orig_kpad_read_ex = ppc_hook("KPADReadEx", [](PPCContext& c) {
++        deliver(c);
++        if (!native_read(c, orig_kpad_read_ex)) hle_KPADReadEx(c);
++    });
++    if (native_kpad)                                 // KPAD's own, for where its work is (set_centre)
++        orig_kpad_sensor_height = ppc_hook("KPADGetSensorHeight", [](PPCContext& c) { if (orig_kpad_sensor_height) orig_kpad_sensor_height(c); });
++    else
++        ppc_hook("KPADGetSensorHeight", hle_KPADGetSensorHeight);
+     ppc_hook("WPADRead", hle_WPADRead);
+     ppc_hook("WPADSetAutoSamplingBuf", hle_WPADSetAutoSamplingBuf);
+     ppc_hook("WPADGetDataFormat", hle_WPADGetDataFormat);
+@@ -432,11 +716,29 @@ void wpad_install() {
      ppc_hook("WPADIsDpdEnabled", [](PPCContext& c) { c.r[3] = c.r[3] < 4 && dpd_on[c.r[3]]; });
      ppc_hook("WPADGetDpdSensitivity", [](PPCContext& c) { c.r[3] = 3; });   // SYSCONF's IR sensitivity, as shipped
      // an accelerometer's 1 g in its own counts (x, y, z as s16), from the
@@ -11540,3 +11863,6 @@ index 7e95621..e7ea078 100644
 +}
 +
 +void wpad_set_presence(bool (*fn)(uint32_t chan)) { presence = fn; }
++void wpad_set_dpd_calibration(uint32_t parse, uint32_t blocks_ptr, uint32_t blocks, uint32_t block_size, uint32_t values) {
++    dpd_cal = {parse, blocks_ptr, blocks, block_size, values};
++}
