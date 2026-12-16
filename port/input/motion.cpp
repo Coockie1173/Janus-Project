@@ -124,7 +124,7 @@ void motion_frame()
 	video_confine_mouse(on && !overlay_open() && !lib_mouse_taken());
 }
 
-//a real wii remote's rumble (wiikit's wiimote.cpp), kept in the settings file (LAUNCH_REMOTERUMBLE)
+//a real wii remote's rumble (wiikit's wiimote.cpp), kept in the settings file (LAUNCH_REMOTERUMBLE): off until turned on
 bool wii_remote_rumble() { return remote_rumble_enabled(); }
 void set_wii_remote_rumble(bool on) { remote_set_rumble_enabled(on); }
 
@@ -139,10 +139,14 @@ void install_motion()
 	g_trace = std::getenv("GE_TRACE") != nullptr;
 	if (const char* pOn = std::getenv("GE_MOTION")) g_motion = std::atoi(pOn) != 0;
 	const std::string rumble = saved_setting("GE_REMOTE_RUMBLE", "LAUNCH_REMOTERUMBLE");
-	if (!rumble.empty()) set_wii_remote_rumble(std::atoi(rumble.c_str()) != 0);
+	set_wii_remote_rumble(!rumble.empty() && std::atoi(rumble.c_str()) != 0);
 	const std::string bar = saved_setting("GE_SENSOR_BAR", "LAUNCH_SENSORBAR");
 	if (!bar.empty()) set_wii_sensor_bar((float)std::atof(bar.c_str()));
 	wpad_set_remote_filter(RemoteFilter);
+	//where this game's wpad corrects a real remote's camera dots (names-manual's WPADiParseCalibration): its
+	//control blocks' pointers (806AC770, by channel, as fn_804EF680 sets them) and the blocks (806AD7A0, 0xBE0
+	//apart), the five values at 806B0720 that fn_804FA940 moves and turns each dot by
+	wpad_set_dpd_calibration(0x804F7F10, 0x806AC770, 0x806AD7A0, 0xBE0, 0x806B0720);
 	motion_frame();
 }
 

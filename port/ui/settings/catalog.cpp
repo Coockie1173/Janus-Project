@@ -185,7 +185,7 @@ void BuildSettings()
 		{"Auto", "Direct", "Stick"}, mouse_mode, [](int m) { set_mouse_mode(m); g_dirty = true; });
 	AddToggle(kControls, "motion_controls", "Motion Controls", "On: the game plays as with the Wii Remote and Nunchuk. The cursor stays in the window and the reticle follows it, the view turns near the edges. Off: the mouse turns the view. A hotkey can switch it in play (Hotkeys).",
 		motion_controls, [](bool on) { set_motion_controls(on); g_dirty = true; });
-	AddToggle(kRemote, "remote_rumble", "Wii Remote Rumble", "On: a real Wii Remote rumbles when the game asks, as on the Wii. Off: it never does. A gamepad's rumble stays as it is.",
+	AddToggle(kRemote, "remote_rumble", "Wii Remote Rumble", "On: a real Wii Remote rumbles when the game asks, as on the Wii. Off (as it starts): it never does. A gamepad's rumble stays as it is.",
 		wii_remote_rumble, [](bool on) { set_wii_remote_rumble(on); g_dirty = true; });
 	if (remote_pair_supported())
 	{
