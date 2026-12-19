@@ -1,5 +1,6 @@
 //the settings menu's Cheats page and the gecko codes
 #pragma once
+#include <vector>
 #include "guest.h"
 
 namespace ge
@@ -55,6 +56,14 @@ void stealth_things(uint32_t world, bool before); //around ge_draw_things (zones
 
 //collision.cpp
 void install_collision();
+struct CollisionVertex //a triangle's corner, three in a row
+{
+	float pos[3];
+	uint8_t color[4];
+};
+void collision_level(std::vector<CollisionVertex>& out); //the loaded level as a body collides with it, only read
+void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out); //what moves and people, the game's own functions run
+uint32_t collision_signature(); //changes when a part of the level comes or goes
 bool collision_view(); //cheat, the level's collision is drawn in place of the world
 void set_collision_view(bool on);
 void collision_tick(); //every tick of the game's loop

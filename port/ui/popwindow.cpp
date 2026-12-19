@@ -14,8 +14,15 @@
 namespace ge
 {
 
+struct PopPicture //SetPicture's
+{
+	std::vector<uint32_t> rgba;
+	int w{}, h{};
+};
+
 struct Picture
 {
+	std::shared_ptr<const PopPicture> own;
 	int w{}, h{}; //pixels
 	float dw{}, dh{}; //the ImGui frame's display size
 	std::vector<ImDrawVert> vtx;
@@ -24,6 +31,7 @@ struct Picture
 	{
 		ImVec4 clip;
 		unsigned count, idxAt, vtxAt;
+		bool own; //the window's picture, else the font
 	};
 	std::vector<Cmd> cmds;
 };
@@ -145,8 +153,26 @@ private:
 		return true;
 	}
 
+	//the window's picture on the canvas's renderer, again when it's another one
+	void TakeOwn(const std::shared_ptr<const PopPicture>& own)
+	{
+		if (own == m_OwnOf && (m_pOwn || !own)) return;
+		m_OwnOf = own;
+		if (!own) return;
+		if (!m_pOwn || m_pOwn->w != own->w || m_pOwn->h != own->h)
+		{
+			if (m_pOwn) SDL_DestroyTexture(m_pOwn);
+			m_pOwn = SDL_CreateTexture(m_pDraw, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, own->w, own->h);
+			if (!m_pOwn) return;
+			SDL_SetTextureBlendMode(m_pOwn, SDL_BLENDMODE_NONE);
+			SDL_SetTextureScaleMode(m_pOwn, SDL_SCALEMODE_NEAREST);
+		}
+		SDL_UpdateTexture(m_pOwn, nullptr, own->rgba.data(), own->w * 4);
+	}
+
 	void Drop()
 	{
+		m_pOwn = nullptr; //goes with its renderer
 		if (m_pDraw) SDL_DestroyRenderer(m_pDraw); //its texture with it
 		SDL_DestroySurface(m_pCanvas);
 		SDL_DestroySurface(m_pSmall);
@@ -161,6 +187,7 @@ private:
 		SDL_SetRenderClipRect(m_pDraw, nullptr);
 		SDL_SetRenderDrawColor(m_pDraw, 6, 14, 18, 255);
 		SDL_RenderClear(m_pDraw);
+		TakeOwn(p.own);
 		const float sx = (float)(p.w * kSuper) / (p.dw > 0 ? p.dw : (float)p.w), sy = (float)(p.h * kSuper) / (p.dh > 0 ? p.dh : (float)p.h); //points to the canvas's pixels
 		m_Xy.resize(p.vtx.size() * 2);
 		m_Colour.resize(p.vtx.size());
@@ -178,6 +205,16 @@ private:
 			SDL_Rect clip{ (int)(c.clip.x * sx), (int)(c.clip.y * sy), (int)((c.clip.z - c.clip.x) * sx), (int)((c.clip.w - c.clip.y) * sy) };
 			SDL_SetRenderClipRect(m_pDraw, &clip);
 			const ImDrawVert* v = &p.vtx[c.vtxAt];
+			if (c.own)
+			{
+				//a rectangle, the whole picture: copied, its triangles are too big for SDL's software renderer
+				if (!m_pOwn) continue;
+				const float* from = &m_Xy[((size_t)c.vtxAt + p.idx[c.idxAt]) * 2];
+				const float* to = &m_Xy[((size_t)c.vtxAt + p.idx[c.idxAt + 2]) * 2];
+				const SDL_FRect at{ from[0], from[1], to[0] - from[0], to[1] - from[1] };
+				SDL_RenderTexture(m_pDraw, m_pOwn, nullptr, &at);
+				continue;
+			}
 			SDL_RenderGeometryRaw(m_pDraw, m_pFont, &m_Xy[(size_t)c.vtxAt * 2], sizeof(float) * 2, &m_Colour[c.vtxAt], sizeof(SDL_FColor),
 				&v->uv.x, sizeof(ImDrawVert), (int)(p.vtx.size() - c.vtxAt), &p.idx[c.idxAt], (int)c.count, sizeof(ImDrawIdx));
 		}
@@ -246,6 +283,8 @@ private:
 	SDL_Surface* m_pSmall{ nullptr };
 	SDL_Renderer* m_pDraw{ nullptr };
 	SDL_Texture* m_pFont{ nullptr };
+	SDL_Texture* m_pOwn{ nullptr };
+	std::shared_ptr<const PopPicture> m_OwnOf;
 	std::vector<float> m_Xy;
 	std::vector<SDL_FColor> m_Colour;
 	SDL_Renderer* m_pShower{ nullptr }; //where there's no framebuffer for a window
@@ -310,6 +349,7 @@ void PopWindow::Close()
 {
 	if (m_pRenderer) m_pRenderer->Stop();
 	m_pRenderer.reset();
+	m_pPicture.reset();
 	if (m_pContext)
 	{
 		ImGuiContext* outer = ImGui::GetCurrentContext();
@@ -350,6 +390,7 @@ void PopWindow::End()
 {
 	ImGui::Render();
 	Picture p;
+	p.own = m_pPicture;
 	SDL_GetWindowSizeInPixels(m_pWindow, &p.w, &p.h);
 	p.w = std::max(p.w, 1);
 	p.h = std::max(p.h, 1);
@@ -363,10 +404,20 @@ void PopWindow::End()
 		p.vtx.insert(p.vtx.end(), list->VtxBuffer.begin(), list->VtxBuffer.end());
 		p.idx.insert(p.idx.end(), list->IdxBuffer.begin(), list->IdxBuffer.end());
 		for (const ImDrawCmd& c : list->CmdBuffer)
-			if (!c.UserCallback) p.cmds.push_back({ c.ClipRect, c.ElemCount, idxBase + c.IdxOffset, vtxBase + c.VtxOffset });
+			if (!c.UserCallback) p.cmds.push_back({ c.ClipRect, c.ElemCount, idxBase + c.IdxOffset, vtxBase + c.VtxOffset, c.GetTexID() == (ImTextureID)2 });
 	}
 	ImGui::SetCurrentContext(m_pOuter);
 	m_pRenderer->Show(std::move(p));
+}
+
+void PopWindow::SetPicture(const uint32_t* rgba, int w, int h)
+{
+	if (!rgba || w <= 0 || h <= 0) return;
+	auto p = std::make_shared<PopPicture>();
+	p->rgba.assign(rgba, rgba + (size_t)w * h);
+	p->w = w;
+	p->h = h;
+	m_pPicture = std::move(p);
 }
 
 bool PopWindow::Event(const SDL_Event* e)

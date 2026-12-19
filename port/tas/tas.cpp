@@ -16,6 +16,8 @@
 #include "ge_version.h"
 #include "video.h"
 #include "ui/popwindow.h"
+#include "cheats/cheats.h"
+#include "mods/mods.h"
 #include <climits>
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -385,17 +387,39 @@ uint32_t HostMenuKeyName(const char* id, char* out, uint32_t size)
 int HostMenuOpen() { return overlay_open() ? 1 : 0; }
 
 #ifdef GE_IMGUI
-//the library's window: one of its own beside the game's (ui/popwindow.h), opened and drawn on the
-//renderer's thread, asked for from any
-std::atomic<int> g_uiMode{0}; //SetUiOpen's
-std::atomic<bool> g_uiClosed{false}; //closed with its close button, not told yet
+//the library's windows: of its own beside the game's (ui/popwindow.h), opened and drawn on the
+//renderer's thread, asked for from any. the first is DrawUi's, the second DrawWindow's
 std::mutex g_uiMx;
-int g_uiPlace[4] = {INT_MIN, INT_MIN, 0, 0}, g_uiWhere[4] = {};
-bool g_uiUp = false;
-PopWindow g_ui;
+struct OwnWindow
+{
+	std::atomic<int> mode{0}; //SetUiOpen's
+	std::atomic<bool> closed{false}; //closed with its close button, not told yet
+	std::string title; //the rest under g_uiMx
+	int place[4] = {INT_MIN, INT_MIN, 0, 0}, where[4] = {};
+	bool up = false;
+	PopWindow pop;
+	std::chrono::steady_clock::time_point drawn, asked;
+	float hz = 60;
+};
+OwnWindow g_windows[2];
+OwnWindow& g_first = g_windows[0];
+OwnWindow& g_second = g_windows[1];
+
+void Place(OwnWindow& u, int x, int y, int w, int h)
+{
+	std::lock_guard<std::mutex> lk(g_uiMx);
+	u.place[0] = x, u.place[1] = y, u.place[2] = w, u.place[3] = h;
+}
+int Where(OwnWindow& u, int* xywh)
+{
+	std::lock_guard<std::mutex> lk(g_uiMx);
+	if (!u.up) return 0;
+	std::memcpy(xywh, u.where, sizeof u.where);
+	return 1;
+}
 
 uint32_t HostUiVersion() { return IMGUI_VERSION_NUM; }
-void* HostUiContext() { return g_ui.Context(); }
+void* HostUiContext() { return g_first.pop.Context(); }
 void HostUiAllocators(void** alloc, void** free, void** user)
 {
 	ImGuiMemAllocFunc a;
@@ -404,20 +428,24 @@ void HostUiAllocators(void** alloc, void** free, void** user)
 	*alloc = (void*)a;
 	*free = (void*)f;
 }
-void HostSetUiOpen(int mode) { g_uiMode = std::clamp(mode, 0, 2); }
-int HostUiClosed() { return g_uiClosed.exchange(false) ? 1 : 0; }
-void HostUiPlace(int x, int y, int w, int h)
+void HostSetUiOpen(int mode) { g_first.mode = std::clamp(mode, 0, 2); }
+int HostUiClosed() { return g_first.closed.exchange(false) ? 1 : 0; }
+void HostUiPlace(int x, int y, int w, int h) { Place(g_first, x, y, w, h); }
+int HostUiWhere(int* xywh) { return Where(g_first, xywh); }
+void HostWindowOpen(int mode, const char* title)
 {
-	std::lock_guard<std::mutex> lk(g_uiMx);
-	g_uiPlace[0] = x, g_uiPlace[1] = y, g_uiPlace[2] = w, g_uiPlace[3] = h;
+	if (title)
+	{
+		std::lock_guard<std::mutex> lk(g_uiMx);
+		g_second.title = title;
+	}
+	g_second.mode = std::clamp(mode, 0, 2);
 }
-int HostUiWhere(int* xywh)
-{
-	std::lock_guard<std::mutex> lk(g_uiMx);
-	if (!g_uiUp) return 0;
-	std::memcpy(xywh, g_uiWhere, sizeof g_uiWhere);
-	return 1;
-}
+void* HostWindowContext() { return g_second.pop.Context(); }
+int HostWindowClosed() { return g_second.closed.exchange(false) ? 1 : 0; }
+void HostWindowPlace(int x, int y, int w, int h) { Place(g_second, x, y, w, h); }
+int HostWindowWhere(int* xywh) { return Where(g_second, xywh); }
+void HostWindowPicture(const uint32_t* rgba, int w, int h) { g_second.pop.SetPicture(rgba, w, h); }
 #else
 uint32_t HostUiVersion() { return 0; }
 void* HostUiContext() { return nullptr; }
@@ -426,7 +454,35 @@ void HostSetUiOpen(int) {}
 int HostUiClosed() { return 0; }
 void HostUiPlace(int, int, int, int) {}
 int HostUiWhere(int*) { return 0; }
+void HostWindowOpen(int, const char*) {}
+void* HostWindowContext() { return nullptr; }
+int HostWindowClosed() { return 0; }
+void HostWindowPlace(int, int, int, int) {}
+int HostWindowWhere(int*) { return 0; }
+void HostWindowPicture(const uint32_t*, int, int) {}
 #endif
+
+float HostTrace(const float* from, const float* way) { return g_pBoundary ? world_trace(*g_pBoundary, from, way) : -1.0f; }
+int HostTraceThing(uint32_t item, const float* from, const float* to) { return g_pBoundary && thing_trace(*g_pBoundary, item, from, to) ? 1 : 0; }
+uint32_t HostEdges(const float* at, float radius, GeEdge* out, uint32_t max) { return g_pBoundary ? level_edges(*g_pBoundary, at, radius, out, max) : 0; }
+uint32_t HostThings(GeThing* out, uint32_t max) { return level_things(out, max); }
+static_assert(sizeof(GeMeshVertex) == sizeof(CollisionVertex));
+uint32_t HostLevelMesh(const GeMeshVertex** out)
+{
+	static std::vector<CollisionVertex> mesh;
+	collision_level(mesh);
+	*out = (const GeMeshVertex*)mesh.data();
+	return (uint32_t)mesh.size();
+}
+uint32_t HostMovingMesh(const GeMeshVertex** out)
+{
+	static std::vector<CollisionVertex> mesh;
+	mesh.clear();
+	if (g_pBoundary) collision_moving(*g_pBoundary, mesh);
+	*out = (const GeMeshVertex*)mesh.data();
+	return (uint32_t)mesh.size();
+}
+uint32_t HostLevelSignature() { return collision_signature(); }
 
 //the NAND: the folder the game's saves are in, and its own save folder in it
 std::string g_saveDir;
@@ -455,6 +511,8 @@ const GeTasHost kHost{
 	HostUiVersion, HostUiContext, HostUiAllocators, HostSetUiOpen, HostUiClosed, HostUiPlace, HostUiWhere,
 	HostNandRoot, HostSetNandRoot, HostSaveDir,
 	HostPointer,
+	HostTrace, HostTraceThing, HostThings, HostEdges, HostLevelMesh, HostMovingMesh, HostLevelSignature,
+	HostWindowOpen, HostWindowContext, HostWindowClosed, HostWindowPlace, HostWindowWhere, HostWindowPicture,
 };
 
 void Shutdown()
@@ -564,10 +622,11 @@ bool tas_event(const SDL_Event* e)
 #ifdef GE_IMGUI
 	//the library's window: its keys are the library's first (the hotkeys work from it), then its ImGui's,
 	//but not while a field of it is typed in; its mouse is its own
-	if (g_ui.Opened() && event_window(e) == SDL_GetWindowID(g_ui.Window()))
+	for (OwnWindow& u : g_windows)
 	{
+		if (!u.pop.Opened() || event_window(e) != SDL_GetWindowID(u.pop.Window())) continue;
 		bool typing = false;
-		if (ImGuiContext* c = g_ui.Context())
+		if (ImGuiContext* c = u.pop.Context())
 		{
 			ImGuiContext* outer = ImGui::GetCurrentContext();
 			ImGui::SetCurrentContext(c);
@@ -580,8 +639,8 @@ bool tas_event(const SDL_Event* e)
 			const int mods = ((e->key.mod & SDL_KMOD_SHIFT) ? 1 : 0) | ((e->key.mod & SDL_KMOD_CTRL) ? 2 : 0) | ((e->key.mod & SDL_KMOD_ALT) ? 4 : 0);
 			if (name && *name && g_pLib->Key(name, e->type == SDL_EVENT_KEY_DOWN, e->key.repeat, mods)) return true;
 		}
-		if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) g_uiClosed = true;
-		g_ui.Event(e);
+		if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) u.closed = true;
+		u.pop.Event(e);
 		return true;
 	}
 #endif
@@ -596,63 +655,80 @@ bool tas_event(const SDL_Event* e)
 
 #ifdef GE_IMGUI
 //the cursor is free for the library's window: mode 1 always, mode 2 while that window has the focus
-bool tas_ui_open() { return g_pLib && (g_uiMode == 1 || (g_uiMode == 2 && g_ui.Focused())); }
-
-//before the game's overlay, every frame: the library's window opened, closed and drawn
-int tas_own_window()
+bool tas_ui_open()
 {
-	const bool want = g_pLib && g_uiMode != 0 && g_pLib->size >= offsetof(GeTasLib, DrawUi) + sizeof(void*) && g_pLib->DrawUi;
-	if (want && !g_ui.Opened())
+	if (!g_pLib) return false;
+	for (OwnWindow& u : g_windows)
+		if (u.mode == 1 || (u.mode == 2 && u.pop.Focused())) return true;
+	return false;
+}
+
+namespace
+{
+//a window opened, closed and drawn: ms to its next picture
+int RunWindow(OwnWindow& u, void (*draw)(void), int w, int h)
+{
+	const bool want = draw && u.mode != 0;
+	if (want && !u.pop.Opened())
 	{
 		int at[4];
+		std::string title;
 		{
 			std::lock_guard<std::mutex> lk(g_uiMx);
-			std::memcpy(at, g_uiPlace, sizeof at);
+			std::memcpy(at, u.place, sizeof at);
+			title = u.title;
 		}
-		if (!g_ui.Open("TAS Editor", at[0], at[1], at[2] > 0 ? at[2] : 1180, at[3] > 0 ? at[3] : 640, true, [](ImFontAtlas* atlas) {
+		if (!u.pop.Open(title.empty() ? "TAS Editor" : title.c_str(), at[0], at[1], at[2] > 0 ? at[2] : w, at[3] > 0 ? at[3] : h, true, [](ImFontAtlas* atlas) {
 				ImFontConfig c;
 				c.SizePixels = 15;
 				atlas->AddFontDefault(&c);
 			}))
 		{
-			g_uiClosed = true; //the library takes it as closed
-			g_uiMode = 0;
+			u.closed = true; //the library takes it as closed
+			u.mode = 0;
 			return 5;
 		}
 	}
-	if (!want && g_ui.Opened())
+	if (!want && u.pop.Opened())
 	{
-		g_ui.Close();
+		u.pop.Close();
 		std::lock_guard<std::mutex> lk(g_uiMx);
-		g_uiUp = false;
+		u.up = false;
 	}
-	if (!g_ui.Opened()) return 5;
-	g_ui.Present();
+	if (!u.pop.Opened()) return 5;
+	u.pop.Present();
 	//a picture a refresh of its screen: the renderer's loop turns far more often than that, and with the
 	//game paused it presents ten times a second, which is why it isn't drawn from the overlay's frame
-	using Clock = std::chrono::steady_clock;
-	static Clock::time_point drawn, asked;
-	static float hz = 60;
-	const Clock::time_point now = Clock::now();
-	if (now - asked >= std::chrono::seconds(1))
+	const auto now = std::chrono::steady_clock::now();
+	if (now - u.asked >= std::chrono::seconds(1))
 	{
-		asked = now;
-		const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_ui.Window()));
-		hz = m && m->refresh_rate > 0 ? std::clamp(m->refresh_rate, 30.0f, 360.0f) : 60.0f;
+		u.asked = now;
+		const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(u.pop.Window()));
+		u.hz = m && m->refresh_rate > 0 ? std::clamp(m->refresh_rate, 30.0f, 360.0f) : 60.0f;
 	}
-	const float left = std::chrono::duration<float, std::milli>(drawn - now).count() + 1000 / hz; //ms to the next picture
+	const float left = std::chrono::duration<float, std::milli>(u.drawn - now).count() + 1000 / u.hz; //ms to the next picture
 	if (left > 0) return (int)std::ceil(left);
-	drawn = now;
+	u.drawn = now;
 	{
 		std::lock_guard<std::mutex> lk(g_uiMx);
-		SDL_GetWindowPosition(g_ui.Window(), &g_uiWhere[0], &g_uiWhere[1]);
-		SDL_GetWindowSize(g_ui.Window(), &g_uiWhere[2], &g_uiWhere[3]);
-		g_uiUp = true;
+		SDL_GetWindowPosition(u.pop.Window(), &u.where[0], &u.where[1]);
+		SDL_GetWindowSize(u.pop.Window(), &u.where[2], &u.where[3]);
+		u.up = true;
 	}
-	g_ui.Begin();
-	g_pLib->DrawUi();
-	g_ui.End();
-	return (int)(1000 / hz);
+	u.pop.Begin();
+	draw();
+	u.pop.End();
+	return (int)(1000 / u.hz);
+}
+} //namespace
+
+//before the game's overlay, every frame: the library's windows
+int tas_own_window()
+{
+	const bool first = g_pLib && g_pLib->size >= offsetof(GeTasLib, DrawUi) + sizeof(void*);
+	const bool second = g_pLib && g_pLib->size >= offsetof(GeTasLib, DrawWindow) + sizeof(void*);
+	const int a = RunWindow(g_first, first ? g_pLib->DrawUi : nullptr, 1180, 640);
+	return std::min(a, RunWindow(g_second, second ? g_pLib->DrawWindow : nullptr, 1000, 760));
 }
 #else
 bool tas_ui_open() { return false; }

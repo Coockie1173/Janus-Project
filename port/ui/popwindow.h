@@ -20,6 +20,7 @@ namespace ge
 {
 
 class PopRenderer;
+struct PopPicture;
 
 class PopWindow
 {
@@ -40,6 +41,8 @@ public:
 	//frame, End renders it, hands it to its thread and puts the other context back
 	void Begin();
 	void End();
+	//between them: a picture of the window's own (bytes r g b a), drawn as ImTextureID 2 from then on
+	void SetPicture(const uint32_t* rgba, int w, int h);
 	//the newest picture its thread drew put on the screen, where that's the game's thread's to do: a
 	//frame of the game's, drawn or not
 	void Present();
@@ -52,6 +55,7 @@ private:
 	ImGuiContext* m_pContext = nullptr;
 	ImGuiContext* m_pOuter = nullptr;
 	bool m_Input = false;
+	std::shared_ptr<const PopPicture> m_pPicture;
 	std::unique_ptr<PopRenderer> m_pRenderer;
 };
 

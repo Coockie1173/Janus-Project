@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 12
+#define GE_TAS_API_VERSION 13
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -83,6 +83,29 @@ typedef struct GeTasShot
 	float before, after;
 	uint32_t flags;
 } GeTasShot;
+
+//api 13: the level as the game collides with it
+//a triangle's corner: three in a row a triangle, coloured by what it is (floors green, walls grey, ceilings red, props orange,
+//what moves blue, people purple) and lit
+typedef struct GeMeshVertex
+{
+	float x, y, z;
+	uint8_t r, g, b, a;
+} GeMeshVertex;
+//what a body may touch that isn't the level (a door, a crate, a barrier), and people
+enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1 };
+typedef struct GeThing
+{
+	uint32_t item;
+	int32_t kind;
+	float x, y, z;
+} GeThing;
+//an edge of the level's a player vaults over or climbs, from a to b: taken towards (dz, 0, -dx), flags the level file's
+typedef struct GeEdge
+{
+	float a[3], b[3];
+	uint32_t flags; //1 a vault, 2 a long one, 0x90 a climb
+} GeEdge;
 
 //what the game offers the library
 typedef struct GeTasHost
@@ -181,6 +204,23 @@ typedef struct GeTasHost
 	//api 12: the cursor over the game's picture now, -1..1 across and down (the Wii Remote's pointer as the
 	//game takes it with motion controls), 0 when it isn't over the picture (x, y the last place then)
 	int (*Pointer)(float* x, float* y);
+
+	//api 13: only from inside Boundary. those marked * run the game's own code: its stack, some caches and (deterministic)
+	//its clock move, so take a state before and load it back after
+	float (*Trace)(const float* from, const float* way); //* the first hit of the level along way from from, 0..1 of it, negative none
+	int (*TraceThing)(uint32_t item, const float* from, const float* to); //* a thing of Things between two points
+	uint32_t (*Things)(GeThing* out, uint32_t max); //those there now, how many (written: max at most)
+	uint32_t (*Edges)(const float* at, float radius, GeEdge* out, uint32_t max); //* the edges near a point
+	uint32_t (*LevelMesh)(const GeMeshVertex** out); //the loaded level's triangles, how many vertices (the host's, until the next call)
+	uint32_t (*MovingMesh)(const GeMeshVertex** out); //* the same of what moves, and people
+	uint32_t (*LevelSignature)(void); //changes when a part of the level is loaded or dropped
+	//a second window of the library's own, as api 9's is: a context of its own, DrawWindow draws it
+	void (*WindowOpen)(int mode, const char* title); //SetUiOpen's modes
+	void* (*WindowContext)(void);
+	int (*WindowClosed)(void);
+	void (*WindowPlace)(int x, int y, int w, int h);
+	int (*WindowWhere)(int* xywh);
+	void (*WindowPicture)(const uint32_t* rgba, int w, int h); //inside DrawWindow: a picture (bytes r g b a), ImTextureID 2 in that window from then on
 } GeTasHost;
 
 //what the library gives back, any callback can be null
@@ -211,6 +251,9 @@ typedef struct GeTasLib
 	//api 12: the Wii Remote's pointer as the game reads it (motion controls on), after the pad's Input: 1 when the
 	//library's replaces it. x, y -1..1 across and down, valid 0 for a Remote pointing off the screen (game's thread)
 	int (*Pointer)(int chan, float* x, float* y, int* valid);
+
+	//api 13
+	void (*DrawWindow)(void); //DrawUi for the second window
 } GeTasLib;
 
 //the one export, null when the library doesn't want to run

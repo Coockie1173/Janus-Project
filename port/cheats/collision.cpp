@@ -114,11 +114,7 @@ enum Kind { kLevel, kProp, kMoving, kPerson };
 const uint32_t kMaxVertices = 6000000;
 const int kSettle = 5; //frames a change waits, so nothing half loaded is read
 
-struct Vertex
-{
-	float pos[3];
-	uint8_t color[4];
-};
+using Vertex = CollisionVertex;
 
 std::atomic<bool> g_view{false};
 bool g_trace = false;
@@ -654,6 +650,17 @@ void WorldDraw(PPCContext& c)
 }
 } //namespace
 
+void collision_level(std::vector<CollisionVertex>& out)
+{
+	Gather();
+	out = g_level;
+}
+void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out)
+{
+	GatherMoving(c);
+	out = g_moving;
+}
+uint32_t collision_signature() { return Signature(); }
 bool collision_view() { return g_view; }
 bool player_clip(float* m)
 {

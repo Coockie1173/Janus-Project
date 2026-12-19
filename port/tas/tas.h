@@ -5,6 +5,8 @@
 
 union SDL_Event;
 struct GeTasShot;
+struct GeThing;
+struct GeEdge;
 
 namespace ge
 {
@@ -29,7 +31,12 @@ bool lib_mouse_taken(); //the mouse is the library's: it turns nothing and works
 bool tas_event(const SDL_Event* e); //a window's key, the library's first (overlay.cpp)
 bool tas_showing(); //the library has text up
 void tas_draw(); //inside the overlay's ImGui frame
-bool tas_ui_open(); //the library's own window wants the cursor free
-int tas_own_window(); //the library's own window opened, closed and drawn (every turn of the renderer's loop, paced by its screen): ms to its next picture
+bool tas_ui_open(); //a window of the library's own wants the cursor free
+int tas_own_window(); //the library's own windows opened, closed and drawn (every turn of the renderer's loop, paced by their screens): ms to the next picture
+
+//world.cpp: the level as the game asks about it, on the game's thread (world_trace's company)
+bool thing_trace(const PPCContext& c, uint32_t item, const float from[3], const float to[3]); //a thing (not the level) between two points
+uint32_t level_things(GeThing* out, uint32_t max); //what a body may touch and people, only read
+uint32_t level_edges(const PPCContext& c, const float at[3], float radius, GeEdge* out, uint32_t max); //what can be vaulted or climbed near a point
 
 } //namespace ge
