@@ -661,6 +661,7 @@ int Pick(const Slot& slot, int pack)
 
 const Mod& ModOf(const Slot& slot, int pack) { return g_packs[pack].mods[slot.mods[pack]]; }
 
+
 //a mod's bytes: the file, with GEOM and the hash it has here in front when that isn't its own
 std::vector<DiscPart> PartsOf(const Mod& mod)
 {
@@ -816,6 +817,16 @@ void ReadPack(Pack& pack, const std::set<uint32_t>& disc)
 }
 
 } //namespace
+
+bool game_file(uint32_t hash, std::vector<uint8_t>& out)
+{
+	const auto slot = std::find_if(g_slots.begin(), g_slots.end(), [&](const Slot& s) { return s.hash == hash; });
+	if (slot == g_slots.end() || slot->shown < 0 || !ValidPack(slot->shown)) return disc_game_file(hash, out);
+	out.clear();
+	std::ifstream file(ModOf(*slot, slot->shown).path, std::ios::binary);
+	out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+	return !out.empty();
+}
 
 void modpack_select(int pack)
 {

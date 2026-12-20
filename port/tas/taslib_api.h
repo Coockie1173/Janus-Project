@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 13
+#define GE_TAS_API_VERSION 14
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -221,6 +221,10 @@ typedef struct GeTasHost
 	void (*WindowPlace)(int x, int y, int w, int h);
 	int (*WindowWhere)(int* xywh);
 	void (*WindowPicture)(const uint32_t* rgba, int w, int h); //inside DrawWindow: a picture (bytes r g b a), ImTextureID 2 in that window from then on
+
+	//api 14: a file of the game's by its hash (a level's mt_ file, a map it loads), whole, as the game gets it now: the
+	//installed modpack's or the disc's. how many bytes, 0 none (the host's, until the next call)
+	uint32_t (*GameFile)(uint32_t hash, const uint8_t** out);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

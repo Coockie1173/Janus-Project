@@ -70,6 +70,7 @@ void install_custom_weapons(); //after install_mods and before install_mods_menu
 void custom_weapons_frame(PPCContext& c); //once a frame, on the game's thread
 std::string file_name(uint32_t hash); //the disc's file of that hash ("mt_dam.edb"), empty when there is none
 bool disc_game_file(uint32_t hash, std::vector<uint8_t>& out); //the disc's own file of that hash, whole (not a mod's)
+bool game_file(uint32_t hash, std::vector<uint8_t>& out); //the file of that hash the game gets now, whole: the installed pack's, or the disc's
 uint32_t custom_weapon_text(uint32_t hash); //the characters of a custom weapon's name or about, 0 for any other
 bool custom_weapon(uint32_t id); //the inventory id is one of the custom weapons'
 int custom_weapon_count(); //every pack's custom weapons, by their number

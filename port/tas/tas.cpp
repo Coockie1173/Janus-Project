@@ -483,6 +483,13 @@ uint32_t HostMovingMesh(const GeMeshVertex** out)
 	return (uint32_t)mesh.size();
 }
 uint32_t HostLevelSignature() { return collision_signature(); }
+uint32_t HostGameFile(uint32_t hash, const uint8_t** out)
+{
+	static std::vector<uint8_t> file;
+	if (!game_file(hash, file)) file.clear();
+	*out = file.data();
+	return (uint32_t)file.size();
+}
 
 //the NAND: the folder the game's saves are in, and its own save folder in it
 std::string g_saveDir;
@@ -513,6 +520,7 @@ const GeTasHost kHost{
 	HostPointer,
 	HostTrace, HostTraceThing, HostThings, HostEdges, HostLevelMesh, HostMovingMesh, HostLevelSignature,
 	HostWindowOpen, HostWindowContext, HostWindowClosed, HostWindowPlace, HostWindowWhere, HostWindowPicture,
+	HostGameFile,
 };
 
 void Shutdown()
