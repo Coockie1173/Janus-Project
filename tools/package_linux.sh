@@ -37,6 +37,7 @@ cp port/package/licenses/Roboto.txt "$S/licenses/Roboto.txt"
 cp build/deps/codecs/zstd/LICENSE "$S/licenses/zstd.txt"
 cp build/deps/codecs/bzip2/LICENSE "$S/licenses/bzip2.txt"
 cp build/deps/codecs/lzma/DOC/lzma-sdk.txt "$S/licenses/lzma-sdk.txt"
+[ -f build/deps/recast/License.txt ] && cp build/deps/recast/License.txt "$S/licenses/recast.txt"
 cp port/package/licenses/stb_vorbis.txt port/package/licenses/dr_libs.txt "$S/licenses/"
 # the modpacks and audio packs folders are there, empty (README.md, Mods): the packs are downloads
 # of their own (tools/package_mods.sh), their zips go in these as they are
