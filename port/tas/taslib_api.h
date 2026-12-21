@@ -71,9 +71,11 @@ typedef struct GeTasText
 
 //api 8: the local player's bullets as they happen, on the game's thread
 //fired: it leaves the gun (x y z where, v its velocity in metres a second), a shotgun's pellets each a bullet after
-//impact: it lands on the world (x y z where); contact: on a thing (x y z where, thing the entity)
+//impact: it lands on the world (x y z where); contact: on a thing (x y z where, thing the entity; a guard's: flags
+//GE_SHOT_GUARD and the contact's own, bit 0 the head, before and after the guard's health as it's met)
 //hurt: a guard takes it (thing the guard, before and after its health, flags the hit's: bit 0 the head)
 enum { GE_SHOT_FIRED = 0, GE_SHOT_IMPACT = 1, GE_SHOT_CONTACT = 2, GE_SHOT_HURT = 3 };
+#define GE_SHOT_GUARD 0x80000000u
 typedef struct GeTasShot
 {
 	int32_t kind;

@@ -20,7 +20,7 @@ namespace
 {
 
 const uint32_t kBulletVtable = 0x80572AC4, kBulletShooter = 0x410, kBulletPlayers = 0x419;
-const uint32_t kRowSpeed = 0x14, kEntityId = 0x170, kNpcHealth = 0x3A8;
+const uint32_t kRowSpeed = 0x14, kEntityId = 0x170, kNpcHealth = 0x3A8, kNpcHit = 0x800517E0;
 
 PPCFunc orig_fire = nullptr, orig_impact = nullptr;
 bool g_trace = false;
@@ -75,8 +75,12 @@ void shots_bullet_contact(uint32_t bullet, uint32_t hit)
 		const uint32_t ctrl = local_controller();
 		//a bullet starts inside its shooter for most guns (the muzzle is behind the player's own bounds, the
 		//P99's isn't): it touches the player as it leaves, the game lets it fly on, so it hasn't landed
+		//a guard (XItemHandler_EnemyNew, its hit handler ge_npc_hit at vtable +0x50): its health as it's met, the
+		//contact's flags (+0x40, bit 0 the head), and GE_SHOT_GUARD
+		const bool guard = guest_ptr(thing) && guest_ptr(ld32(thing)) && ld32(ld32(thing) + 0x50) == kNpcHit;
+		const float health = guard ? ldf(thing + kNpcHealth) : 0;
 		if (!(ctrl && entity == ld32(ctrl + 4)))
-			Send({GE_SHOT_CONTACT, ldf(hit + 0x20), ldf(hit + 0x24), ldf(hit + 0x28), 0, 0, 0, entity, 0, 0, 0});
+			Send({GE_SHOT_CONTACT, ldf(hit + 0x20), ldf(hit + 0x24), ldf(hit + 0x28), 0, 0, 0, entity, health, health, guard ? GE_SHOT_GUARD | ld32(hit + 0x40) : 0});
 	}
 }
 
