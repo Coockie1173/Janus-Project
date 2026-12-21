@@ -37,6 +37,7 @@ int tas_own_window(); //the library's own windows opened, closed and drawn (ever
 //world.cpp: the level as the game asks about it, on the game's thread (world_trace's company)
 bool thing_trace(const PPCContext& c, uint32_t item, const float from[3], const float to[3]); //a thing (not the level) between two points
 uint32_t level_things(GeThing* out, uint32_t max); //what a body may touch and people, only read
+bool person_head(const PPCContext& c, uint32_t item, float at[3], float* radius); //a person's head sphere now (runs the game's code)
 uint32_t level_edges(const PPCContext& c, const float at[3], float radius, GeEdge* out, uint32_t max); //what can be vaulted or climbed near a point
 
 } //namespace ge

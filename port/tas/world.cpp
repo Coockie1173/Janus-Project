@@ -9,6 +9,14 @@
 //edges: a list in the level's file (docs/STATUS.md, "What the player vaults over is a list of edges"), asked
 //for as the player's search (fn_80111010) does: a query with the place and a radius to fn_8027D770 (the level's)
 //and fn_8032E670 (the things'), its records 0x9C each, 32 to a block, freed by fn_8002B770
+//a person's head: what bullets meet is the item at the person's +0x154 (a bullet's contact has it at +0x38, its +4
+//the person). its vtable's +0x38 (fn_80280570: the item, kinds 0x10000006, a list, 0) adds the parts of it as they
+//are now to a list (+0 room, +4 the room's step, +8 how many, +0xC where; fn_800CE810 grows it on the heap once it's
+//full), 0x30 each, in the world: the centre at +0, a rotation at +0x10, the radius at +0x20, a capsule's length at
+//+0x24, the kind at +0x2C (byte 2: what the part is, as a contact's +0x40 has it, bit 0 the head, ge_bullet_contact's
+//5000 damage). the parts are posed on the way (fn_80337F00, a scratch block of fn_8036F610's, given back). the game
+//asks so for every bullet near (fn_80286BE0), into a list of its own that the next one writes over. a Dam guard has
+//13 parts, the head a sphere of 0.153
 #include "tas/tas.h"
 #include "tas/taslib_api.h"
 #include "ge.h"
@@ -62,6 +70,35 @@ bool thing_trace(const PPCContext& c, uint32_t item, const float from[3], const 
 	call.r[3] = item; call.r[4] = matrix; call.r[5] = ray;
 	trace(call);
 	return ld8(ray + kRayHit) != 0;
+}
+
+bool person_head(const PPCContext& c, uint32_t item, float at[3], float* radius)
+{
+	const uint32_t kParts = 0x154, kPartsFn = 0x38, kKinds = 0x10000006, kRoom = 64, kPartSize = 0x30;
+	const uint32_t kPartRadius = 0x20, kPartKind = 0x2C, kHead = 1;
+	if (!guest_ptr(item)) return false;
+	const uint32_t parts = ld32(item + kParts), vtable = guest_ptr(parts) ? ld32(parts) : 0;
+	const PPCFunc fn = guest_ptr(vtable) ? ppc_lookup(ld32(vtable + kPartsFn)) : nullptr;
+	if (!fn) return false;
+	//the list and its room above the frame (room enough: the game's heap isn't touched)
+	PPCContext call = c;
+	const uint32_t stack = c.r[1], frame = stack - 0x1000, list = frame + 0x10, data = frame + 0x20;
+	st32(frame, stack);
+	st32(list, kRoom); st32(list + 4, 0); st32(list + 8, 0); st32(list + 12, data);
+	call.r[1] = frame;
+	call.r[3] = parts; call.r[4] = kKinds; call.r[5] = list; call.r[6] = 0;
+	fn(call);
+	const uint32_t count = ld32(list + 8);
+	if (ld32(list + 12) != data || count > kRoom) return false;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const uint32_t part = data + i * kPartSize;
+		if (!(ld32(part + kPartKind) >> 16 & kHead)) continue;
+		for (int j = 0; j < 3; ++j) at[j] = ldf(part + j * 4);
+		*radius = ldf(part + kPartRadius);
+		return std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]) && *radius > 0 && *radius < 1;
+	}
+	return false;
 }
 
 uint32_t level_things(GeThing* out, uint32_t max)

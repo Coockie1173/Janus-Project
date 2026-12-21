@@ -466,6 +466,7 @@ float HostTrace(const float* from, const float* way) { return g_pBoundary ? worl
 int HostTraceThing(uint32_t item, const float* from, const float* to) { return g_pBoundary && thing_trace(*g_pBoundary, item, from, to) ? 1 : 0; }
 uint32_t HostEdges(const float* at, float radius, GeEdge* out, uint32_t max) { return g_pBoundary ? level_edges(*g_pBoundary, at, radius, out, max) : 0; }
 uint32_t HostThings(GeThing* out, uint32_t max) { return level_things(out, max); }
+int HostHead(uint32_t item, float* at, float* radius) { return g_pBoundary && person_head(*g_pBoundary, item, at, radius) ? 1 : 0; }
 static_assert(sizeof(GeMeshVertex) == sizeof(CollisionVertex));
 uint32_t HostLevelMesh(const GeMeshVertex** out)
 {
@@ -521,6 +522,7 @@ const GeTasHost kHost{
 	HostTrace, HostTraceThing, HostThings, HostEdges, HostLevelMesh, HostMovingMesh, HostLevelSignature,
 	HostWindowOpen, HostWindowContext, HostWindowClosed, HostWindowPlace, HostWindowWhere, HostWindowPicture,
 	HostGameFile,
+	HostHead,
 };
 
 void Shutdown()

@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 14
+#define GE_TAS_API_VERSION 15
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -225,6 +225,10 @@ typedef struct GeTasHost
 	//api 14: a file of the game's by its hash (a level's mt_ file, a map it loads), whole, as the game gets it now: the
 	//installed modpack's or the disc's. how many bytes, 0 none (the host's, until the next call)
 	uint32_t (*GameFile)(uint32_t hash, const uint8_t** out);
+
+	//api 15: a person's head as bullets meet it now (the sphere the game takes for it, in the world): 1 when it has one.
+	//only from inside Boundary, it runs the game's code (*, as api 13's)
+	int (*Head)(uint32_t item, float* at, float* radius);
 } GeTasHost;
 
 //what the library gives back, any callback can be null
