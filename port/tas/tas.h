@@ -34,6 +34,13 @@ void tas_draw(); //inside the overlay's ImGui frame
 bool tas_ui_open(); //a window of the library's own wants the cursor free
 int tas_own_window(); //the library's own windows opened, closed and drawn (every turn of the renderer's loop, paced by their screens): ms to the next picture
 
+//view.cpp: the player's view drawn turned from where they look (radians, the yaw to the right, the pitch down), the picture's only
+void install_view();
+void view_turn(float yaw, float pitch); //from the next draw on, 0 0 as they look
+bool view_turning(); //a turned picture is being made (rt_trial: it can't wait for anything)
+bool view_muted(); //the game's own draw behind a turned one: what it looks through isn't the picture's
+void view_frame_drawn(); //ge_frame_draw is done
+
 //world.cpp: the level as the game asks about it, on the game's thread (world_trace's company)
 bool thing_trace(const PPCContext& c, uint32_t item, const float from[3], const float to[3]); //a thing (not the level) between two points
 uint32_t level_things(GeThing* out, uint32_t max); //what a body may touch and people, only read

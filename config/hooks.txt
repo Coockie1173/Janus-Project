@@ -109,6 +109,11 @@ ge_halt                # the game's halt, a loop on itself: the game ends with a
 ge_camera_sway         # the camera's sway is two sines of the frame count: above 30 of the time in console frames (port/engine/shake.cpp)
 WIFI_FUN_80234a60      # the menu's update: a level picked in the settings menu's grid is made its pending level (port/gameplay/cutscenes.cpp), the chosen loadout's panel (port/mods/weapons/loadout.cpp)
 ge_lod_pick            # an entity's level of detail by distance: the distance divided by Detail Distance (port/engine/drawdist.cpp)
+ge_frame_queue         # what a frame draws is put down: with the view turned a picture of its own is made first (port/tas/view.cpp)
+GXDrawDone             # not waited for by a picture made on the side (port/tas/view.cpp)
+ge_radar_draw          # turned with the view
+ge_mark_place          # so are the marks over the picture
+ge_player_view_draw    # the player's view is drawn: turned from where they look when TASLib asks for it (port/tas/view.cpp)
 ge_camera_shake        # the camera's shakes move the look-at point: scaled by Screen Shake (port/engine/shake.cpp)
 _APPLYING_PATCH_       # the server's live patch: its data writes made, known code patches done natively, the rest left out (port/net/net.cpp)
 DemonWareAuthenticate_LobbyConnect  # going online starts: every cheat is switched off and stays off until a campaign level (port/cheats/online.cpp)

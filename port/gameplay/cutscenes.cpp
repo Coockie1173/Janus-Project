@@ -41,6 +41,7 @@
 //GE_TRACECUT=1 log what a cutscene's timeline tells its player
 //always logged ("cut: t ..."): a cutscene taking the player and letting go, the mouse lost to a
 //cutscene and given back, quick time events (port/gameplay/qte.cpp) and level changes, with the level's time
+#include "tas/tas.h"
 #include "ge.h"
 #include <algorithm>
 #include <cctype>
@@ -504,6 +505,7 @@ void FrameDraw(PPCContext& c)
 {
 	if (g_gx_skip_frames) c.r[3] = 1;
 	orig_frame_draw(c);
+	view_frame_drawn();
 }
 
 } //namespace

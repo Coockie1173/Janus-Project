@@ -76,6 +76,7 @@
 //
 //GE_COLLISION=1 start with it on
 //GE_TRACE=1 log what got gathered
+#include "tas/tas.h"
 #include "ge.h"
 #include <atomic>
 #include <cmath>
@@ -629,7 +630,7 @@ void CameraApply(PPCContext& c)
 PPCFunc orig_world_draw = nullptr;
 void WorldDraw(PPCContext& c)
 {
-	bool player = g_view_applied;
+	bool player = g_view_applied && !view_muted();
 	g_view_applied = false;
 	if (player)
 	{

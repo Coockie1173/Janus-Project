@@ -2052,7 +2052,7 @@ index 3d2da4e..2319b53 100644
  
  #define WIIKIT_GL_DECLARE(T, n) extern T n;
 diff --git a/runtime/gx.cpp b/runtime/gx.cpp
-index a6b37f2..909d675 100644
+index a6b37f2..191a6a1 100644
 --- a/runtime/gx.cpp
 +++ b/runtime/gx.cpp
 @@ -21,10 +21,19 @@
@@ -2138,7 +2138,7 @@ index a6b37f2..909d675 100644
      if (!f && trace_next.exchange(false)) {
          want = (long)st.frames + 1;
          rt_log("gx: tracing frame %ld to gxtrace_%ld.txt", want, want);
-@@ -76,6 +124,16 @@ FILE* trace_file() {
+@@ -76,6 +124,20 @@ FILE* trace_file() {
  // CP control: 0 GP read enable, 1 breakpoint enable, 2/3 overflow/underflow
  // interrupt enable, 4 GP link enable, 5 breakpoint interrupt enable
  bool linked() { return (cp_reg16[1] & 0x11) == 0x11; }
@@ -2150,12 +2150,16 @@ index a6b37f2..909d675 100644
 +    return on;
 +}
 +bool gp_skip_now = false, gp_early_now = false;
-+bool skip_frames() { return gp_thread_on() ? gp_skip_now : g_gx_skip_frames; }
++// gx_mute: on, and how much of what isn't parsed yet was begun while it was
++bool mute_now = false;
++size_t mute_tail = 0;
++bool skip_frames() { return gp_thread_on() ? gp_skip_now : g_gx_skip_frames || mute_now || mute_tail; }
++void unmute(size_t parsed) { if (mute_tail) mute_tail -= std::min(mute_tail, parsed); }
 +bool early_done() { return gp_thread_on() ? gp_early_now : g_gx_early_done || rt_deterministic(); }
  bool bp_enabled() { return (cp_reg16[1] & 0x3) == 0x3; }
  uint32_t bp_addr() { return (uint32_t)(cp_reg16[0x1F] & 0x3FFF) << 16 | cp_reg16[0x1E]; }   // CP 0x3C, 0x3E
  
-@@ -109,7 +167,7 @@ void warn_once(const char* what, uint32_t v) {
+@@ -109,7 +171,7 @@ void warn_once(const char* what, uint32_t v) {
  
  // guest physical range [a, a + n) is in MEM1 or MEM2
  bool mem_ok(uint32_t a, size_t n) {
@@ -2164,7 +2168,7 @@ index a6b37f2..909d675 100644
  }
  
  // ---- the record ------------------------------------------------------------------------------
-@@ -139,7 +197,9 @@ void flush(bool force) {
+@@ -139,7 +201,9 @@ void flush(bool force) {
      submit_pending = true;
  }
  
@@ -2174,7 +2178,7 @@ index a6b37f2..909d675 100644
      uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
      size_t i = 0;
      for (; i + 8 <= n; i += 8) {
-@@ -152,6 +212,53 @@ uint64_t hash_mem(const uint8_t* p, size_t n) {
+@@ -152,6 +216,53 @@ uint64_t hash_mem(const uint8_t* p, size_t n) {
      return h;
  }
  
@@ -2228,7 +2232,7 @@ index a6b37f2..909d675 100644
  // ---- textures --------------------------------------------------------------------------------
  // Decoded textures are cached by what names them (address, format, size,
  // levels, palette) and re-uploaded when their bytes change. Bytes are hashed
-@@ -169,14 +276,25 @@ struct TexKeyHash {
+@@ -169,14 +280,25 @@ struct TexKeyHash {
          return (size_t)(k.addr * 0x9E3779B1u ^ k.shape * 0x85EBCA77u ^ k.levels ^ k.tlut);
      }
  };
@@ -2256,7 +2260,7 @@ index a6b37f2..909d675 100644
  
  // texture format an EFB copy format produces in RAM (for its size)
  uint32_t copy_tex_fmt(uint32_t cf) {
-@@ -184,7 +302,11 @@ uint32_t copy_tex_fmt(uint32_t cf) {
+@@ -184,7 +306,11 @@ uint32_t copy_tex_fmt(uint32_t cf) {
      return f[cf & 15];
  }
  
@@ -2268,7 +2272,7 @@ index a6b37f2..909d675 100644
      uint32_t gen = bp[0x00], used = 0;
      int ntev = (int)(gen >> 10 & 15) + 1, nind = (int)(gen >> 16 & 7);
      for (int s = 0; s < ntev; ++s) {
-@@ -192,9 +314,11 @@ uint32_t used_maps() {
+@@ -192,9 +318,11 @@ uint32_t used_maps() {
          if (t & 0x40) used |= 1u << (t & 7);
      }
      for (int i = 0; i < nind && i < 4; ++i) used |= 1u << (bp[0x27] >> (6 * i) & 7);
@@ -2281,7 +2285,7 @@ index a6b37f2..909d675 100644
  void bind_map(int m) {
      int off = (m & 3) + (m >= 4 ? 0x20 : 0);
      uint32_t mode0 = bp[0x80 + off], mode1 = bp[0x84 + off], img0 = bp[0x88 + off],
-@@ -203,9 +327,79 @@ void bind_map(int m) {
+@@ -203,9 +331,79 @@ void bind_map(int m) {
      uint32_t fmt = img0 >> 20 & 15, addr = (img3 & 0xFFFFFF) << 5;
      if (img1 >> 21 & 1) warn_once("texture preloaded in TMEM (not modelled), map", m);
  
@@ -2364,7 +2368,7 @@ index a6b37f2..909d675 100644
          uint64_t tag = 1ull << 32 | addr;
          if (map_bound[m] != tag) {
              put<uint8_t>(VC_TEXEFB);
-@@ -216,7 +410,7 @@ void bind_map(int m) {
+@@ -216,7 +414,7 @@ void bind_map(int m) {
          return;
      }
      if (!gxtex_known(fmt)) { warn_once("unknown texture format", fmt); return; }
@@ -2373,7 +2377,7 @@ index a6b37f2..909d675 100644
      int full = 1;
      while ((w >> full) || (h >> full)) ++full;
      int levels = 1;
-@@ -224,6 +418,19 @@ void bind_map(int m) {
+@@ -224,6 +422,19 @@ void bind_map(int m) {
          levels = (int)((mode1 >> 8 & 0xFF) + 15) / 16 + 1;
          if (levels > full) levels = full;
      }
@@ -2393,7 +2397,7 @@ index a6b37f2..909d675 100644
      size_t total = 0;
      for (int l = 0; l < levels; ++l) total += gxtex_size(fmt, std::max(1, w >> l), std::max(1, h >> l));
      if (!addr || !mem_ok(addr, total)) { warn_once("texture outside memory at", addr); return; }
-@@ -246,13 +453,27 @@ void bind_map(int m) {
+@@ -246,13 +457,27 @@ void bind_map(int m) {
      TexEntry& e = it->second;
      bool upload = false;
      if (fresh || e.gen != tex_gen) {
@@ -2424,7 +2428,7 @@ index a6b37f2..909d675 100644
          put<uint8_t>(VC_TEXUP);
          put<uint8_t>((uint8_t)m);
          put<uint32_t>(e.id);
-@@ -267,8 +488,10 @@ void bind_map(int m) {
+@@ -267,8 +492,10 @@ void bind_map(int m) {
              s += gxtex_size(fmt, lw, lh);
          }
          static const char* dump = std::getenv("WIIKIT_TEXDUMP");     // debugging: uploads as PNGs
@@ -2436,7 +2440,7 @@ index a6b37f2..909d675 100644
              char name[512];
              std::snprintf(name, sizeof name, "%s/tex_%04d_%08X_f%u_%dx%d.png", dump, dumped++, addr, fmt, w, h);
              write_png(name, w, h, rec.data() + at);
-@@ -283,6 +506,7 @@ void bind_map(int m) {
+@@ -283,6 +510,7 @@ void bind_map(int m) {
  }
  
  void sync_textures() {
@@ -2444,7 +2448,7 @@ index a6b37f2..909d675 100644
      uint32_t todo = used_maps() & tex_dirty;
      for (int m = 0; m < 8; ++m)
          if (todo >> m & 1) bind_map(m);
-@@ -351,11 +575,14 @@ VtxFmt vtx_fmt(int v) {
+@@ -351,11 +579,14 @@ VtxFmt vtx_fmt(int v) {
          f.tc_fmt[i] = t[i][1];
          f.tc_sc[i] = 1.0f / (float)(1u << t[i][2]);
      }
@@ -2460,7 +2464,7 @@ index a6b37f2..909d675 100644
  }
  
  // bytes per vertex for vertex format `v`
-@@ -378,6 +605,35 @@ int vertex_size(const VtxFmt& f) {
+@@ -378,6 +609,35 @@ int vertex_size(const VtxFmt& f) {
      return n;
  }
  
@@ -2496,7 +2500,7 @@ index a6b37f2..909d675 100644
  // an attribute's data: in the stream (direct) or in its array (indexed)
  const uint8_t* fetch(uint32_t mode, int arr, int size, const uint8_t*& p, uint32_t sub = 0) {
      if (mode == 1) { const uint8_t* q = p; p += size; return q; }
-@@ -387,53 +643,131 @@ const uint8_t* fetch(uint32_t mode, int arr, int size, const uint8_t*& p, uint32
+@@ -387,65 +647,159 @@ const uint8_t* fetch(uint32_t mode, int arr, int size, const uint8_t*& p, uint32
      return host(virt(cp[0xA0 + arr] + idx * cp[0xB0 + arr] + sub));
  }
  
@@ -2659,7 +2663,12 @@ index a6b37f2..909d675 100644
              put<uint8_t>(VC_FRAME);
              ++rec_frames;
              flush(true);
-@@ -445,7 +779,22 @@ void efb_copy(uint32_t v) {
+         }
+         return;
+     }
++    if (mute_now || mute_tail) return;                 // (the copy that was drawn, a trial's, is the texture)
+     uint32_t dest = (bp[0x4B] & 0xFFFFFF) << 5;
+     int w = (int)(bp[0x4A] & 0x3FF) + 1, h = (int)(bp[0x4A] >> 10 & 0x3FF) + 1;
      if (v >> 9 & 1) { w = (w + 1) / 2; h = (h + 1) / 2; }
      uint32_t tpf = v >> 3 & 15, real = tpf / 2 + (tpf & 1) * 8;
      size_t size = gxtex_size(copy_tex_fmt(real), w, h);
@@ -2683,7 +2692,7 @@ index a6b37f2..909d675 100644
      tex_dirty = 0xFF;
  }
  
-@@ -454,17 +803,20 @@ void bp_write(uint32_t v) {
+@@ -454,17 +808,20 @@ void bp_write(uint32_t v) {
      if (reg == 0xFE) { bp_mask = val; return; }
      bp[reg] = (bp[reg] & ~bp_mask) | (val & bp_mask);
      bp_mask = 0xFFFFFF;
@@ -2708,7 +2717,7 @@ index a6b37f2..909d675 100644
      case 0x64: return;                                                // TLUT source address
      case 0x65: {                                                      // load a TLUT into TMEM
          uint32_t src = (bp[0x64] & 0xFFFFFF) << 5, dst = (val & 0x3FF) << 9, n = (val >> 10 & 0x7FF) << 5;
-@@ -477,13 +829,18 @@ void bp_write(uint32_t v) {
+@@ -477,13 +834,18 @@ void bp_write(uint32_t v) {
      }
      if ((reg >= 0x80 && reg < 0x9C) || (reg >= 0xA0 && reg < 0xBC))
          tex_dirty |= (uint8_t)(1u << ((reg & 3) + (reg >= 0xA0 ? 4 : 0)));
@@ -2728,7 +2737,7 @@ index a6b37f2..909d675 100644
  void xf_load(uint32_t addr, uint32_t n, const uint8_t* src) {
      if (addr >= 0x1058) return;
      if (addr + n > 0x1058) n = 0x1058 - addr;
-@@ -493,6 +850,7 @@ void xf_load(uint32_t addr, uint32_t n, const uint8_t* src) {
+@@ -493,6 +855,7 @@ void xf_load(uint32_t addr, uint32_t n, const uint8_t* src) {
          for (uint32_t i = 0; i < n && i < 16; ++i) { float fv; std::memcpy(&fv, &xf[addr + i], 4); std::fprintf(tf, " %08X(%g)", xf[addr + i], fv); }
          std::fprintf(tf, "\n");
      }
@@ -2736,7 +2745,7 @@ index a6b37f2..909d675 100644
      if (video) {
          put<uint8_t>(VC_XF);
          put<uint16_t>((uint16_t)addr);
-@@ -504,16 +862,415 @@ void xf_load(uint32_t addr, uint32_t n, const uint8_t* src) {
+@@ -504,16 +867,415 @@ void xf_load(uint32_t addr, uint32_t n, const uint8_t* src) {
  // parse one command at p (n bytes available); returns its length, 0 if incomplete
  size_t parse(const uint8_t* p, size_t n, bool in_dl);
  
@@ -3157,7 +3166,7 @@ index a6b37f2..909d675 100644
      }
  }
  
-@@ -525,6 +1282,9 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
+@@ -525,6 +1287,9 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
      case 0x08:
          if (n < 6) return 0;
          cp[p[1]] = be32(p + 2);
@@ -3167,7 +3176,7 @@ index a6b37f2..909d675 100644
          TRACE("CP %02X %08X\n", p[1], cp[p[1]]);
          return 6;
      case 0x10: {
-@@ -556,54 +1316,27 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
+@@ -556,54 +1321,27 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
      if (op >= 0x80 && op < 0xC0) {
          if (n < 3) return 0;
          uint32_t count = (uint32_t)p[1] << 8 | p[2];
@@ -3236,7 +3245,7 @@ index a6b37f2..909d675 100644
          }
          return len;
      }
-@@ -614,8 +1347,17 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
+@@ -614,16 +1352,107 @@ size_t parse(const uint8_t* p, size_t n, bool in_dl) {
  
  void feed(const uint8_t* b, int n) {
      if (desync) return;
@@ -3247,6 +3256,7 @@ index a6b37f2..909d675 100644
 +            size_t k = parse(b + off, (size_t)n - off, false);
 +            if (!k) { --st.cmds; break; }
 +            off += k;
++            unmute(k);
 +        }
 +        if (off < (size_t)n) stream.assign(b + off, b + n);
 +        return;
@@ -3255,7 +3265,9 @@ index a6b37f2..909d675 100644
      while (off < stream.size()) {
          size_t k = parse(stream.data() + off, stream.size() - off, false);
          if (!k) { --st.cmds; break; }
-@@ -624,6 +1366,86 @@ void feed(const uint8_t* b, int n) {
+         off += k;
++        unmute(k);
+     }
      stream.erase(stream.begin(), stream.begin() + (ptrdiff_t)off);
  }
  
@@ -3342,7 +3354,7 @@ index a6b37f2..909d675 100644
  }  // namespace
  
  void gx_trace_next_frame() { trace_next = true; }
-@@ -633,6 +1455,7 @@ void gx_trace_next_frame() { trace_next = true; }
+@@ -633,6 +1462,7 @@ void gx_trace_next_frame() { trace_next = true; }
  // record so far is handed over, and the renderer reads the EFB back once it
  // has drawn it; peeks read that copy until anything more is recorded.
  uint32_t gx_efb_peek(uint32_t a) {
@@ -3350,7 +3362,7 @@ index a6b37f2..909d675 100644
      static std::mutex mx;
      static std::vector<uint32_t> argb, z;
      static uint64_t at = UINT64_MAX;
-@@ -698,6 +1521,7 @@ static void encode_tex(uint32_t fmt, int w, int h, const uint8_t* rgba, uint8_t*
+@@ -698,6 +1528,7 @@ static void encode_tex(uint32_t fmt, int w, int h, const uint8_t* rgba, uint8_t*
  }
  
  bool gx_copy_to_ram(uint32_t addr) {
@@ -3358,7 +3370,7 @@ index a6b37f2..909d675 100644
      CopyRec rec_copy;
      bool known = false;
      hw_run_locked([&] {
-@@ -714,13 +1538,21 @@ bool gx_copy_to_ram(uint32_t addr) {
+@@ -714,13 +1545,21 @@ bool gx_copy_to_ram(uint32_t addr) {
      hw_run_locked([&] {
          std::memcpy(host(virt(addr)), out.data(), out.size());
          auto c = copies.find(addr);                          // the GPU's copy still stands for these bytes
@@ -3381,7 +3393,7 @@ index a6b37f2..909d675 100644
      g_efb_peek = gx_efb_peek;
  }
  
-@@ -729,19 +1561,72 @@ void gx_init() {
+@@ -729,19 +1568,72 @@ void gx_init() {
  // AI's, which start each audio frame's mix, above all. So does this wait.
  // A handler may switch guest threads, and another thread may hand the
  // record over in the meantime.
@@ -3456,7 +3468,7 @@ index a6b37f2..909d675 100644
  
  // The write-gather pipe: CPU stores to 0xCC008000 collect in a 32-byte
  // buffer, and reach the FIFO in memory as 32-byte bursts, as on the console
-@@ -760,7 +1645,7 @@ static void gp_run() {
+@@ -760,7 +1652,7 @@ static void gp_run() {
      if (!(cp_reg16[1] & 1)) return;
      size_t k = 0;
      while (k < held.size() && !(bp_enabled() && held[k].addr == bp_addr())) {
@@ -3465,7 +3477,7 @@ index a6b37f2..909d675 100644
          ++k;
      }
      held.erase(held.begin(), held.begin() + (ptrdiff_t)k);
-@@ -768,15 +1653,20 @@ static void gp_run() {
+@@ -768,15 +1660,20 @@ static void gp_run() {
  
  void gx_pipe_burst(const uint8_t* b, int n) {
      uint32_t at = pi_wptr_addr();
@@ -3493,7 +3505,7 @@ index a6b37f2..909d675 100644
      Burst h{at, {}};
      std::memcpy(h.b, b, 32);
      held.push_back(h);
-@@ -840,25 +1730,86 @@ uint32_t gx_pe_read(uint32_t off, int) {
+@@ -840,25 +1737,97 @@ uint32_t gx_pe_read(uint32_t off, int) {
  void gx_pe_write(uint32_t off, uint32_t v, int) {
      if (off == 0x0A) {
          uint16_t clear = (uint16_t)(v & 0xC);            // status bits: write 1 to clear
@@ -3541,7 +3553,18 @@ index a6b37f2..909d675 100644
 +// held at a breakpoint and not yet parsed, TMEM's palettes. On a load what was decoded from
 +// memory (textures, display lists) is looked at again, and the renderer is given every
 +// register that is only state, as the game set them
-+void gx_state(StateIO& io) {
++static void gx_regs(StateIO& io, bool trial);
++void gx_state(StateIO& io) { gx_regs(io, false); }
++// a trial run's: what was decoded from memory stays, the pages the run wrote say so themselves (mem_trial_end)
++bool gx_trial_ok() { return !gp_thread_on() && held.empty() && !bp_enabled() && !desync; }
++void gx_trial_state(StateIO& io) { gx_regs(io, true); }
++int hw_gathered();
++void gx_mute(bool on) {
++    if (mute_now && !on) mute_tail = stream.size() + (size_t)hw_gathered();
++    if (on) mute_tail = 0;
++    mute_now = on;
++}
++static void gx_regs(StateIO& io, bool trial) {
 +    if (io.saving && gp_thread_on()) { io.fail("the GP's thread is on"); return; }
 +    io.pod(pi_base);
 +    io.pod(pi_end);
@@ -3567,7 +3590,7 @@ index a6b37f2..909d675 100644
 +    pe_token = tok;
 +    ++tex_gen;
 +    tex_dirty = 0xFF;
-+    dl_cache.clear();
++    if (!trial) dl_cache.clear();
 +    used_stale = sig_stale = true;
 +    if (!video) return;
 +    put<uint8_t>(VC_XF);
@@ -4082,7 +4105,7 @@ index 8463d7e..70c4df6 100644
  KPADInitEx             # KPADInit's body; games of 2010 call it directly
  KPADReset
 diff --git a/runtime/hw.cpp b/runtime/hw.cpp
-index c53d227..4ebd5ef 100644
+index c53d227..151f52d 100644
 --- a/runtime/hw.cpp
 +++ b/runtime/hw.cpp
 @@ -25,13 +25,16 @@
@@ -4245,7 +4268,7 @@ index c53d227..4ebd5ef 100644
      std::lock_guard<std::recursive_mutex> lk(g_hw);
      uint32_t v = mmio_read(a, size);
      log_access('R', a, size, v);
-@@ -844,20 +896,21 @@ int gathered = 0;
+@@ -844,20 +896,23 @@ int gathered = 0;
  // padding's remainder must not land at the start of that buffer.
  void ppc_wpar_write(uint32_t) { gathered = 0; }
  
@@ -4262,6 +4285,8 @@ index c53d227..4ebd5ef 100644
 -            gx_submit_pending();
 -        }
 -        return;
++int hw_gathered() { return gathered; }
++
 +namespace {
 +
 +// the burst and every other register out of line: a store into the pipe, the common case by
@@ -4280,7 +4305,7 @@ index c53d227..4ebd5ef 100644
      {
          std::lock_guard<std::recursive_mutex> lk(g_hw);
          log_access('W', a, size, v);
-@@ -866,6 +919,17 @@ void ppc_mmio_write(uint32_t a, uint32_t v, int size) {
+@@ -866,6 +921,25 @@ void ppc_mmio_write(uint32_t a, uint32_t v, int size) {
      if ((a & 0xFFFFF000u) == 0xCC000000u) gx_submit_pending();   // the CP: the GP may have run on past a breakpoint
  }
  
@@ -4295,10 +4320,18 @@ index c53d227..4ebd5ef 100644
 +    if (gathered >= 32) gather_burst();
 +}
 +
++// what is short of a burst is given to the GP now, the rest of the burst nothings (GX's NOP is 0)
++void hw_gather_flush() {
++    if (!gathered) return;
++    std::memset(gather + gathered, 0, (size_t)(32 - gathered));
++    gathered = 32;
++    gather_burst();
++}
++
  std::chrono::steady_clock::time_point ar_tick();
  std::chrono::steady_clock::time_point di_tick();
  
-@@ -893,7 +957,7 @@ std::chrono::steady_clock::time_point hw_tick() {
+@@ -893,7 +967,7 @@ std::chrono::steady_clock::time_point hw_tick() {
  }
  
  std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
@@ -4307,7 +4340,7 @@ index c53d227..4ebd5ef 100644
      if (!di_busy) return now + std::chrono::milliseconds(100);
      if (now < di_done) return di_done;
      di_busy = false;
-@@ -903,7 +967,7 @@ std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
+@@ -903,7 +977,7 @@ std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
  }
  
  std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its interrupt
@@ -4316,7 +4349,7 @@ index c53d227..4ebd5ef 100644
      if (!ar_busy) return now + std::chrono::milliseconds(100);
      if (now < ar_done) return ar_done;
      ar_busy = false;
-@@ -912,8 +976,14 @@ std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its i
+@@ -912,8 +986,14 @@ std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its i
      return now + std::chrono::milliseconds(100);
  }
  
@@ -4332,7 +4365,7 @@ index c53d227..4ebd5ef 100644
      if (!ai_dma_on || ai_dma_period.count() <= 0) return now + std::chrono::milliseconds(100);
      if (now >= ai_dma_next) {
          // The next block waits for the guest's mix of it: its AI interrupt
-@@ -922,6 +992,11 @@ std::chrono::steady_clock::time_point ai_tick() {
+@@ -922,6 +1002,11 @@ std::chrono::steady_clock::time_point ai_tick() {
          // without its frame is a gap in the sound. The host's audio queue
          // absorbs the wait.
          bool ready = ai_frame_ready();
@@ -4344,7 +4377,7 @@ index c53d227..4ebd5ef 100644
          if (!ready && now - ai_dma_next < std::chrono::milliseconds(50))
              return now + std::chrono::microseconds(250);
          ai_dma_block();
-@@ -930,7 +1005,7 @@ std::chrono::steady_clock::time_point ai_tick() {
+@@ -930,7 +1015,7 @@ std::chrono::steady_clock::time_point ai_tick() {
          // game stopped mixing) or a long stall starts it afresh: catching up
          // then would only give up on the blocks after it too
          ai_dma_next += ai_dma_period;
@@ -4353,7 +4386,7 @@ index c53d227..4ebd5ef 100644
          os_raise();
      }
      return ai_dma_next;
-@@ -1004,3 +1079,56 @@ void hw_init() {
+@@ -1004,3 +1089,56 @@ void hw_init() {
      if (g_gamecube) aram.assign(0x01000000, 0);
      vi_frame_tb = os_tb_now();
  }
@@ -5533,16 +5566,17 @@ index 0000000..2cba62a
 +    }
 +};
 diff --git a/runtime/mem.cpp b/runtime/mem.cpp
-index c164101..904f716 100644
+index c164101..42fb34b 100644
 --- a/runtime/mem.cpp
 +++ b/runtime/mem.cpp
-@@ -1,24 +1,148 @@
+@@ -1,24 +1,316 @@
  // wiikit runtime — guest memory and executable loading.
  #include "mem.h"
  #include "ppc.h"
 +#include <atomic>
  #include <cstdio>
 +#include <cstdlib>
++#include <cstring>
  #include <vector>
  
  #ifdef _WIN32
@@ -5584,6 +5618,9 @@ index c164101..904f716 100644
 +    WatchLock() { while (w_lock.test_and_set(std::memory_order_acquire)) {} }
 +    ~WatchLock() { w_lock.clear(std::memory_order_release); }
 +};
++void* watch_page(size_t pg);
++bool trial_shut(size_t pg);                           // a trial run's (below): protected until it's written
++void trial_open(size_t pg);
 +bool watch_mapped(uintptr_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x90000000u + (uintptr_t)g_mem2_size); }
 +bool watch_range(const void* p, size_t n, size_t& first, size_t& last) {
 +    uintptr_t a = (uintptr_t)p;
@@ -5605,11 +5642,15 @@ index c164101..904f716 100644
 +    if (!watch_mapped(a)) return false;
 +    size_t pg = (a - kWatchBase) >> 12;
 +    WatchLock lk;
++    const bool shut = trial_shut(pg);
++    if (shut) trial_open(pg);
 +    if (w_state[pg].load(std::memory_order_relaxed)) {
 +        w_ver[pg].fetch_add(1, std::memory_order_relaxed);
 +        w_state[pg].store(0, std::memory_order_relaxed);
 +        if (w_hot[pg] < 255) ++w_hot[pg];
 +        w_faults.fetch_add(1, std::memory_order_relaxed);
++        mprotect(watch_page(pg), 4096, PROT_READ | PROT_WRITE);
++    } else if (shut) {
 +        mprotect(watch_page(pg), 4096, PROT_READ | PROT_WRITE);
 +    }
 +    // (not protected: another thread's fault on the page was handled first.
@@ -5651,12 +5692,29 @@ index c164101..904f716 100644
 +    if (!w_on || !watch_range(p, n, first, last)) return;
 +    WatchLock lk;
 +    for (size_t pg = first; pg <= last; ++pg)
-+        if (w_state[pg].load(std::memory_order_relaxed)) {
++        if (w_state[pg].load(std::memory_order_relaxed) || trial_shut(pg)) {
++            if (trial_shut(pg)) trial_open(pg);
 +            w_ver[pg].fetch_add(1, std::memory_order_relaxed);
 +            w_state[pg].store(0, std::memory_order_relaxed);
 +            mprotect(watch_page(pg), 4096, PROT_READ | PROT_WRITE);
 +        }
 +}
++
++namespace {
++using TrialLock = WatchLock;
++uint8_t* trial_page(size_t pg) { return static_cast<uint8_t*>(watch_page(pg)); }
++void pages_protect(size_t pg, size_t n, bool write) { mprotect(watch_page(pg), n << 12, write ? PROT_READ | PROT_WRITE : PROT_READ); }
++bool page_watched(size_t pg) { return w_state[pg].load(std::memory_order_relaxed) != 0; }
++void page_unwatch(size_t pg) {                       // open, and what was made of it out of date
++    if (page_watched(pg)) pages_protect(pg, 1, true);
++    w_ver[pg].fetch_add(1, std::memory_order_relaxed);
++    w_state[pg].store(0, std::memory_order_relaxed);
++}
++uint8_t* trial_room() {
++    void* got = mmap(nullptr, kWatchPages << 12, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++    return got == MAP_FAILED ? nullptr : static_cast<uint8_t*>(got);
++}
++}  // namespace
 +
 +void mem_watch_tick() {
 +    WatchLock lk;
@@ -5673,11 +5731,154 @@ index c164101..904f716 100644
 +#else
 +uint64_t mem_watch(const void*, size_t) { return 0; }
 +bool mem_watch_same(const void*, size_t, uint64_t) { return false; }
++#ifndef _WIN32
 +void mem_unwatch(const void*, size_t) {}
++#endif
 +bool mem_watch_fault(void*) { return false; }
 +void mem_watch_tick() {}
 +uint64_t mem_watch_faults() { return 0; }
 +static void watch_install() {}
++#ifdef _WIN32
++// a trial run's pages on Windows (nothing is watched there)
++namespace {
++constexpr uint32_t kWatchBase = 0x80000000u;
++constexpr size_t kWatchPages = 0x20000000u >> 12;
++std::atomic_flag t_lock = ATOMIC_FLAG_INIT;
++struct TrialLock {
++    TrialLock() { while (t_lock.test_and_set(std::memory_order_acquire)) {} }
++    ~TrialLock() { t_lock.clear(std::memory_order_release); }
++};
++bool trial_shut(size_t pg);
++void trial_open(size_t pg);
++uint8_t* trial_page(size_t pg) { return g_mem + kWatchBase + (pg << 12); }
++void pages_protect(size_t pg, size_t n, bool write) {
++    DWORD was;
++    VirtualProtect(trial_page(pg), n << 12, write ? PAGE_READWRITE : PAGE_READONLY, &was);
++}
++bool page_watched(size_t) { return false; }
++void page_unwatch(size_t) {}
++LONG WINAPI trial_fault(EXCEPTION_POINTERS* ep) {
++    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
++    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 || r->ExceptionInformation[0] != 1) return EXCEPTION_CONTINUE_SEARCH;
++    const uintptr_t a = (uintptr_t)r->ExceptionInformation[1], base = (uintptr_t)g_mem + kWatchBase;
++    if (a < base || (a - base) >> 12 >= kWatchPages) return EXCEPTION_CONTINUE_SEARCH;
++    const size_t pg = (a - base) >> 12;
++    TrialLock lk;
++    if (trial_shut(pg)) {
++        trial_open(pg);
++        pages_protect(pg, 1, true);
++        return EXCEPTION_CONTINUE_EXECUTION;
++    }
++    MEMORY_BASIC_INFORMATION mi;                     // another thread's fault on it was first, or it isn't ours
++    return VirtualQuery((void*)a, &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Protect == PAGE_READWRITE ? EXCEPTION_CONTINUE_EXECUTION
++                                                                                                         : EXCEPTION_CONTINUE_SEARCH;
++}
++uint8_t* trial_room() {
++    uint8_t* room = static_cast<uint8_t*>(VirtualAlloc(nullptr, kWatchPages << 12, MEM_RESERVE, PAGE_READWRITE));
++    if (!room) return nullptr;
++    for (int r = 0; r < 2; ++r)
++        if (!VirtualAlloc(room + (kRegions[r].base - kWatchBase), kRegions[r].size, MEM_COMMIT, PAGE_READWRITE)) return nullptr;
++    AddVectoredExceptionHandler(1, trial_fault);
++    return room;
++}
++}  // namespace
++// the kernel is about to write there: a page still shut for a trial is opened first
++void mem_unwatch(const void* p, size_t n) {
++    const uintptr_t a = (uintptr_t)p, base = (uintptr_t)g_mem + kWatchBase;
++    if (!n || a < base || (a + n - 1 - base) >> 12 >= kWatchPages) return;
++    TrialLock lk;
++    for (size_t pg = (a - base) >> 12; pg <= (a + n - 1 - base) >> 12; ++pg)
++        if (trial_shut(pg)) { trial_open(pg); pages_protect(pg, 1, true); }
++}
++#endif
++#endif
++
++// ---- a trial run's memory (mem.h) ---------------------------------------------------------------
++// Protecting all of memory for each run costs milliseconds, and so does a fault for every page the
++// game writes a frame. So a page is shut (protected) only until it's written, in a run or out of
++// one, and then stays open: the open ones are copied before a run and compared after it, which is
++// little (a few hundred). One that nothing wrote for kColdRuns runs is shut again.
++#if defined(_WIN32) || defined(PPC_MEM_FIXED)
++namespace {
++constexpr uint8_t kColdRuns = 60;
++constexpr size_t kMostOpen = 8192;                   // more were written since (a level loaded): all shut again
++bool t_on = false, t_set = false;                    // (all of these under the lock)
++uint8_t t_shut[kWatchPages], t_idle[kWatchPages];
++std::vector<uint32_t> t_open;
++uint8_t* t_room = nullptr;                           // each page's copy, at its own place
++uint8_t t_locked[0x4000];
++bool trial_shut(size_t pg) { return t_shut[pg]; }
++void trial_open(size_t pg) {                         // about to be written: its copy is what it was
++    std::memcpy(t_room + (pg << 12), trial_page(pg), 4096);
++    t_shut[pg] = 0;
++    t_idle[pg] = 0;
++    t_open.push_back((uint32_t)pg);
++}
++void trial_shut_all() {
++    t_open.clear();
++    for (int r = 0; r < 2; ++r) {
++        const size_t first = (kRegions[r].base - kWatchBase) >> 12, n = kRegions[r].size >> 12;
++        std::memset(t_shut + first, 1, n);
++        pages_protect(first, n, false);
++    }
++}
++}  // namespace
++bool mem_trial_begin() {
++    if (t_on || (!t_room && !(t_room = trial_room()))) return false;
++    std::memcpy(t_locked, g_mem + kRegions[2].base, sizeof t_locked);
++    t_open.reserve(kWatchPages);                     // (the fault handler adds to it)
++    TrialLock lk;
++    if (!t_set || t_open.size() > kMostOpen) trial_shut_all();
++    t_set = t_on = true;
++    size_t kept = 0;
++    for (uint32_t pg : t_open) {
++        uint8_t* copy = t_room + ((size_t)pg << 12);
++        if (std::memcmp(copy, trial_page(pg), 4096)) {
++            std::memcpy(copy, trial_page(pg), 4096);
++            t_idle[pg] = 0;
++        } else if (++t_idle[pg] >= kColdRuns) {
++            t_shut[pg] = 1;
++            if (!page_watched(pg)) pages_protect(pg, 1, false);
++            continue;
++        }
++        t_open[kept++] = pg;
++    }
++    t_open.resize(kept);
++    return true;
++}
++size_t mem_trial_end() {
++    if (!t_on) return 0;
++    TrialLock lk;
++    size_t written = 0;
++    for (uint32_t pg : t_open) {
++        const uint8_t* copy = t_room + ((size_t)pg << 12);
++        if (!std::memcmp(copy, trial_page(pg), 4096)) continue;
++        page_unwatch(pg);                            // a watch set in the run saw the run's bytes
++        std::memcpy(trial_page(pg), copy, 4096);
++        t_idle[pg] = 0;
++        ++written;
++    }
++    std::memcpy(g_mem + kRegions[2].base, t_locked, sizeof t_locked);
++    t_on = false;
++    return written;
++}
++void mem_trial_forget() {
++    if (!t_set || t_on) return;
++    TrialLock lk;
++    for (int r = 0; r < 2; ++r) {
++        const size_t first = (kRegions[r].base - kWatchBase) >> 12, last = first + (kRegions[r].size >> 12);
++        std::memset(t_shut + first, 0, last - first);
++        pages_protect(first, last - first, true);
++        for (size_t pg = first; pg < last; ++pg)     // what's watched is out of date then
++            if (page_watched(pg)) page_unwatch(pg);
++    }
++    t_open.clear();
++    t_set = false;
++}
++#else
++bool mem_trial_begin() { return false; }
++size_t mem_trial_end() { return 0; }
++void mem_trial_forget() {}
 +#endif
 +
  bool mem_init() {
@@ -5686,7 +5887,7 @@ index c164101..904f716 100644
      const size_t span = size_t(1) << 32;
  #ifdef _WIN32
      void* base = VirtualAlloc(nullptr, span, MEM_RESERVE, PAGE_NOACCESS);
-@@ -26,6 +150,25 @@ bool mem_init() {
+@@ -26,6 +318,25 @@ bool mem_init() {
      g_mem = static_cast<uint8_t*>(base);
      for (const Region& r : kRegions)
          if (!VirtualAlloc(g_mem + r.base, r.size, MEM_COMMIT, PAGE_READWRITE)) return false;
@@ -5713,7 +5914,7 @@ index c164101..904f716 100644
      void* base = mmap(nullptr, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
      if (base == MAP_FAILED) return false;
 diff --git a/runtime/mem.h b/runtime/mem.h
-index c544428..67e8233 100644
+index c544428..f3123a7 100644
 --- a/runtime/mem.h
 +++ b/runtime/mem.h
 @@ -4,7 +4,7 @@
@@ -5725,7 +5926,7 @@ index c544428..67e8233 100644
  // 16 KiB) usable. The uncached mirrors at 0xC0000000 and 0xD0000000 are
  // folded onto them by ppc_io_*. Returns false on failure.
  bool mem_init();
-@@ -14,3 +14,25 @@ uint32_t mem_load_dol(const char* path);
+@@ -14,3 +14,32 @@ uint32_t mem_load_dol(const char* path);
  // Guest <-> host helpers for tests and HLE.
  void mem_write(uint32_t addr, const void* src, size_t n);
  void mem_read(uint32_t addr, void* dst, size_t n);
@@ -5751,8 +5952,15 @@ index c544428..67e8233 100644
 +bool mem_watch_fault(void* addr);
 +void mem_watch_tick();
 +uint64_t mem_watch_faults();
++
++// A trial run's memory (rt_trial): mem_trial_begin keeps MEM1, MEM2 and the locked cache as
++// they are, mem_trial_end puts them back and says how many pages the run had changed. Only
++// the guest's thread writes in between. False when this host can't.
++bool mem_trial_begin();
++size_t mem_trial_end();
++void mem_trial_forget();                              // all of memory is about to be written: writable again, at once
 diff --git a/runtime/os.cpp b/runtime/os.cpp
-index aa1274e..3003c6b 100644
+index aa1274e..9f746c0 100644
 --- a/runtime/os.cpp
 +++ b/runtime/os.cpp
 @@ -43,6 +43,7 @@
@@ -5798,7 +6006,7 @@ index aa1274e..3003c6b 100644
          if (now >= next_vi) {
              hw_vi_retrace();
              vi_period = hw_vi_field_period();
-@@ -342,6 +347,101 @@ void clock_main() {
+@@ -342,6 +347,103 @@ void clock_main() {
      }
  }
  
@@ -5823,6 +6031,7 @@ index aa1274e..3003c6b 100644
 +// back-edges) moves the clock kDetBackEdge on, so the reply comes as the loop spins
 +constexpr int64_t kDetBackEdge = 20, kDetSpinWindow = 200000, kDetMmio = 50;
 +std::atomic<bool> g_det_unpaced{false};
++bool g_trial = false;                            // a trial run (rt_trial): the clock moves, nothing comes of it
 +std::mutex g_pace_mx;
 +Clock::time_point g_pace_host;                   // the pacing's anchor: this host time is
 +int64_t g_pace_ns = 0;                           // this virtual time
@@ -5872,6 +6081,7 @@ index aa1274e..3003c6b 100644
 +}
 +
 +void det_window() {
++    if (g_trial) return;
 +    if (g_det_next_ns - g_det_ns.load(std::memory_order_relaxed) <= kDetSpinWindow) g_ppc_pending.store(1, std::memory_order_relaxed);
 +}
 +
@@ -5894,13 +6104,13 @@ index aa1274e..3003c6b 100644
 +
 +void det_step(int64_t ns) {
 +    int64_t now = g_det_ns.fetch_add(ns, std::memory_order_relaxed) + ns;
-+    if (now >= g_det_next_ns) det_service();
++    if (now >= g_det_next_ns && !g_trial) det_service();
 +}
 +
  // ---- interrupt delivery -----------------------------------------------------------------------
  void deliver(PPCContext& c, int exc) {
      HostThread* self = t_self;
-@@ -389,12 +489,89 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -389,12 +491,113 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
  }  // namespace
  
  // ---- services ----------------------------------------------------------------------------------
@@ -5943,6 +6153,30 @@ index aa1274e..3003c6b 100644
 +    if (!on && g_det) det_anchor();
 +}
 +bool rt_unpaced() { return g_det_unpaced; }
++
++// ---- a trial run (state.cpp) ----
++// the guest's clock and what interrupts are waiting, kept over the run; the code runs on registers of its own
++void os_trial(PPCContext& c, const std::function<void(PPCContext&)>& run) {
++    const uint32_t pending = g_ppc_pending.load();
++    const int64_t ns = g_det_ns.load(), next = g_det_next_ns, tb = (int64_t)g_tb_offset.load();
++    const auto dec = g_dec_deadline;
++    const bool armed = g_dec_armed;
++    PPCContext t = c;
++    PPCContext* outer = t_ppc;
++    t_ppc = &t;
++    if (t_self) t_self->cur = &t;
++    g_trial = true;
++    run(t);
++    g_trial = false;
++    t_ppc = outer;
++    if (t_self) t_self->cur = outer;
++    g_tb_offset = tb;
++    g_dec_deadline = dec;
++    g_dec_armed = armed;
++    g_det_ns = ns;
++    g_det_next_ns = next;
++    g_ppc_pending.store(pending);
++}
 +int64_t rt_virtual_ns() { return g_det_ns.load(); }
 +void rt_set_virtual_ns(int64_t ns) {           // a saved state's clock (on the guest's thread)
 +    g_det_ns = ns;
@@ -5992,7 +6226,7 @@ index aa1274e..3003c6b 100644
  
  void ppc_mttb(int upper, uint32_t v) {
      uint64_t tb = os_tb_now();
-@@ -403,6 +580,7 @@ void ppc_mttb(int upper, uint32_t v) {
+@@ -403,6 +606,7 @@ void ppc_mttb(int upper, uint32_t v) {
      g_tb_offset += (int64_t)(want - tb);
      g_dec_deadline += want - tb;               // DEC counts on its own: its deadline moves along
      clock_kick();
@@ -6000,7 +6234,7 @@ index aa1274e..3003c6b 100644
  }
  
  // DEC counts down at the time base rate; the exception is taken when its
-@@ -420,6 +598,7 @@ void ppc_mtdec(uint32_t v) {
+@@ -420,6 +624,7 @@ void ppc_mtdec(uint32_t v) {
          g_dec_deadline = now + v + 1;          // DEC reaches -1 after v + 1 ticks
      }
      clock_kick();
@@ -6008,12 +6242,13 @@ index aa1274e..3003c6b 100644
      if (g_dec_armed && now >= g_dec_deadline) os_raise();
  }
  
-@@ -435,8 +614,24 @@ void os_raise() {
+@@ -435,8 +640,25 @@ void os_raise() {
  
  // Nothing but an interrupt can end the loop: wait for one (with a 1 ms
  // bound, in case a line is raised some other way), then deliver it.
 -void ppc_idle(PPCContext& c) {
 +void ppc_idle(PPC_CTX c) {
++    if (g_trial) rt_die("a trial run waits for an interrupt: it can't have one");
      if (c.msr & MSR_EE) hw_cpu_idle();
 +    if (g_det.load(std::memory_order_relaxed)) {
 +        // nothing runs until the next timed event: the clock goes there
@@ -6034,12 +6269,13 @@ index aa1274e..3003c6b 100644
      if (!g_ppc_pending.load(std::memory_order_relaxed) && (c.msr & MSR_EE)) {
          g_idle_waiting.store(true, std::memory_order_seq_cst);
          if (!g_ppc_pending.load(std::memory_order_seq_cst)) idle_wait();
-@@ -445,26 +640,52 @@ void ppc_idle(PPCContext& c) {
+@@ -445,26 +667,53 @@ void ppc_idle(PPCContext& c) {
      PPC_POLL(c);
  }
  
 -void ppc_poll(PPCContext& c) {
 +void ppc_poll(PPC_CTX c) {
++    if (g_trial) { g_ppc_pending.store(0, std::memory_order_relaxed); return; }
 +    bool det = g_det.load(std::memory_order_relaxed);
 +    if (det && (c.msr & MSR_EE)) det_step(kDetBackEdge);
      while (c.msr & MSR_EE) {
@@ -6092,7 +6328,7 @@ index aa1274e..3003c6b 100644
  void os_install() {
      g_t0 = Clock::now();
  #ifdef _WIN32
-@@ -481,7 +702,125 @@ void os_install() {
+@@ -481,7 +730,125 @@ void os_install() {
      for (const char* n : {"OSReturnToMenu", "OSRestart", "OSShutdownSystem", "__OSReboot"})
          ppc_hook(n, hle_leave);
      ppc_hook("RealMode", [](PPCContext&) {});  // BAT set-up: the address space is flat already
@@ -6219,7 +6455,7 @@ index aa1274e..3003c6b 100644
  }
  
  // Where the running guest thread is: its registers' summary and call chain.
-@@ -495,6 +834,28 @@ void os_report_running(int depth) {
+@@ -495,6 +862,28 @@ void os_report_running(int depth) {
      rt_backtrace(c, stderr, depth);
  }
  
@@ -6520,7 +6756,7 @@ index 99351d5..c055cc0 100644
  static inline void ps_set(PPCContext& c, int d, double a, double b) { c.f[d] = rs(a); c.ps1[d] = rs(b); }
 +static inline void ps_put(PPCContext& c, int d, double a, double b) { c.f[d] = a; c.ps1[d] = b; }
 diff --git a/runtime/rt.h b/runtime/rt.h
-index 75fec5e..ee62d61 100644
+index 75fec5e..4960622 100644
 --- a/runtime/rt.h
 +++ b/runtime/rt.h
 @@ -4,8 +4,12 @@
@@ -6706,7 +6942,7 @@ index 75fec5e..ee62d61 100644
  void ios_ipc_write(uint32_t reg, uint32_t v);      // 0xCD000000-0xCD00000C
  uint32_t ios_ipc_read(uint32_t reg);
  void ios_irq_flag_clear(uint32_t v);               // 0xCD000030
-@@ -131,3 +249,69 @@ uint32_t ios_irq_flags();
+@@ -131,3 +249,79 @@ uint32_t ios_irq_flags();
  uint32_t ios_irq_mask();
  std::chrono::steady_clock::time_point ios_tick();  // replies now due delivered; when the next is
  void hw_cpu_idle();                               // the processor idles: IOS replies are due at once
@@ -6776,6 +7012,16 @@ index 75fec5e..ee62d61 100644
 +// a port's own part of every state (what it keeps on the host side that the game's play
 +// depends on), registered once before the first state, in the same order every run
 +void rt_state_register(const char* name, std::function<void(StateIO&)> fn);
++
++// A trial run: guest code called from a hook as if it never was. What it draws is drawn, then
++// memory, the clock, the devices, the GP's registers and the port's parts are put back as they
++// were before it. It gets no interrupts and mustn't wait for one. Deterministic mode only, and
++// not everywhere (mem_trial_begin): false, nothing run.
++// For a picture that isn't the game's own: the trial draws it, then the game's own draw runs
++// with gx_mute on, which parses all it sends (its registers, its display lists) and draws none
++// of it. gx_mute works to the byte: a command begun before it's let go stays muted.
++bool rt_trial(PPCContext& c, const std::function<void(PPCContext&)>& run);
++void gx_mute(bool on);
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
 index 1f97bc4..a1d8af7 100644
 --- a/runtime/runtime.cmake
@@ -6820,10 +7066,10 @@ index 8a4e097..8b1b1a8 100644
  uint64_t ppc_timebase() { return 0; }
 diff --git a/runtime/state.cpp b/runtime/state.cpp
 new file mode 100644
-index 0000000..5f20bc9
+index 0000000..69fa488
 --- /dev/null
 +++ b/runtime/state.cpp
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,277 @@
 +// wiikit runtime — saved states: the whole machine between two of the game's frames.
 +//
 +// Recompiled code runs as host code: a guest thread is a host thread, and where it is in its
@@ -7006,6 +7252,56 @@ index 0000000..5f20bc9
 +    port_sections().push_back({name, std::move(fn)});
 +}
 +
++// ---- a trial run (rt.h) ----
++void os_trial(PPCContext& c, const std::function<void(PPCContext&)>& run);
++bool gx_trial_ok();
++void gx_trial_state(StateIO& io);
++void hw_gather_flush();
++
++bool rt_trial(PPCContext& c, const std::function<void(PPCContext&)>& run) {
++    if (!rt_deterministic() || !gx_trial_ok()) return false;
++    static std::vector<uint8_t> kept;                // (the guest's thread only)
++    kept.clear();
++    auto parts = [](StateIO& io) {
++        io.raw(g_ppc_spr, sizeof g_ppc_spr);
++        hw_state(io);
++        gx_trial_state(io);
++        for (auto& s : port_sections()) s.fn(io);
++    };
++    using Clock = std::chrono::steady_clock;
++    const auto t0 = Clock::now();
++    StateIO out;
++    out.saving = true;
++    out.out = &kept;
++    parts(out);
++    if (!out.ok || !mem_trial_begin()) return false;
++    const auto t1 = Clock::now();
++    os_trial(c, run);
++    hw_gather_flush();                               // the last of what it drew
++    const auto t2 = Clock::now();
++    const size_t pages = mem_trial_end();
++    StateIO in;
++    in.applying = true;
++    in.in = kept.data();
++    in.size = in.part_end = kept.size();
++    parts(in);
++    if (!in.ok) rt_die("trial: what was kept can't be put back: %s", in.err.c_str());
++    static const bool perf = std::getenv("WIIKIT_PERF") != nullptr;
++    if (perf) {
++        static double ms[3];
++        static size_t n = 0, sum = 0;
++        auto took = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
++        ms[0] += took(t0, t1); ms[1] += took(t1, t2); ms[2] += took(t2, Clock::now());
++        sum += pages;
++        if (++n == 200) {
++            rt_log("perf: trial runs: %.2f ms to keep things, %.2f to run, %.2f to put %zu pages back", ms[0] / n, ms[1] / n, ms[2] / n, sum / n);
++            ms[0] = ms[1] = ms[2] = 0;
++            n = sum = 0;
++        }
++    }
++    return true;
++}
++
 +bool rt_state_save(PPCContext& c, std::vector<uint8_t>& out, std::string& err) {
 +    if (!rt_deterministic()) { err = "states need the deterministic mode"; return false; }
 +    out.clear();
@@ -7039,6 +7335,7 @@ index 0000000..5f20bc9
 +        if (st != 0) check.fail(why);
 +    }
 +    if (!check.ok) { err = check.err; return false; }
++    mem_trial_forget();
 +    mem_unwatch(host(0x80000000u), 0x01800000u);
 +    mem_unwatch(host(0x90000000u), g_mem2_size);
 +    StateIO io;

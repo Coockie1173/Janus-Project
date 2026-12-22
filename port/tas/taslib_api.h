@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 15
+#define GE_TAS_API_VERSION 16
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -231,6 +231,10 @@ typedef struct GeTasHost
 	//api 15: a person's head as bullets meet it now (the sphere the game takes for it, in the world): 1 when it has one.
 	//only from inside Boundary, it runs the game's code (*, as api 13's)
 	int (*Head)(uint32_t item, float* at, float* radius);
+
+	//api 16: the local player's view drawn turned from where they look (radians, the yaw to the right, the pitch down), until
+	//the next call: the picture only, the game itself goes on with the real one. 0 0 as they look
+	void (*TurnDrawnView)(float yaw, float pitch);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

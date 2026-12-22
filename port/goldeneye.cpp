@@ -175,6 +175,7 @@ void install() {
     install_mouse();
     install_overlay();
     install_tas();
+    install_view();
     install_shots();
 #ifdef GE_DEV
     install_dev();

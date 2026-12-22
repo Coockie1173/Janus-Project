@@ -1,5 +1,6 @@
 //the frame rate: the engine's limiter, raised and kept steady
 #include "ge.h"
+#include "tas/tas.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
@@ -77,6 +78,7 @@ void apply_rate(uint32_t fps, bool fast) {
 //a rate held by TASLib is paced by the limiter alone: waiting for a retrace at 59.94 as well had
 //every few frames wait out two, and with every step the same the game ran slow (50 of its 60 a second)
 void vi_wait(PPCContext& c) {
+    if (view_turning()) return; //the game's own frame, which comes after it, waits
     if (g_fps_applied > 60 || g_fast_applied || lib_fixed_rate()) guest_sleep(c, tb_hz() / 4000);
     else orig_vi_wait(c);
 }
