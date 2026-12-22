@@ -344,7 +344,7 @@ namespace
 
 const uint32_t kThrownCount = 0x805D0EA4, kThrownList = 0x805D0EA8;
 const uint32_t kThrownState = 0x3C2; //a byte, over 1 once it warns
-const uint32_t kEntityPlace = 0xF8, kEntityYaw = 0xDC, kCtrlPitch = 0xC64;
+const uint32_t kEntityPlace = 0xF8, kEntityYaw = 0xDC, kCtrlPitch = 0xC64, kCtrlView = 0x720; //the angle its aim goes by
 const uint32_t kTraceEvery = 8, kMaxThrown = 32;
 
 void TraceThrown()
@@ -391,8 +391,8 @@ void net_trace_controller(uint32_t ctrl, uint32_t player, bool own)
 	const uint32_t weapon = guest_ptr(items) && held < ld32(ctrl + 0xC48) ? ld32(items + held * 0x10) : 0;
 	//the wall clock too, the same for every instance on a machine, so two consoles' logs line up
 	const double wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-	rt_log("nettrace: frame %u: %s %08X at %.3f %.3f %.3f, yaw %.5f, pitch %.5f holds %08X wall %.4f", ld32(kFrameCount), own ? "own" : "other", ctrl, ldf(player + kEntityPlace),
-		ldf(player + kEntityPlace + 4), ldf(player + kEntityPlace + 8), ldf(player + kEntityYaw), ldf(ctrl + kCtrlPitch), weapon, std::fmod(wall, 100000.0));
+	rt_log("nettrace: frame %u: %s %08X at %.3f %.3f %.3f, yaw %.5f, pitch %.5f holds %08X view %.2f wall %.4f", ld32(kFrameCount), own ? "own" : "other", ctrl, ldf(player + kEntityPlace),
+		ldf(player + kEntityPlace + 4), ldf(player + kEntityPlace + 8), ldf(player + kEntityYaw), ldf(ctrl + kCtrlPitch), weapon, ldf(ctrl + kCtrlView), std::fmod(wall, 100000.0));
 }
 
 //the ping, in a game between players who came through Connect to WFC Modded: a joined console's

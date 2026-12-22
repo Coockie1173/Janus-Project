@@ -637,7 +637,7 @@ index 0000000..920169d
 +            res[a] = v
 +        return res
 diff --git a/recomp/emit.py b/recomp/emit.py
-index e7189b8..2ffec1e 100644
+index e7189b8..0d73fb8 100644
 --- a/recomp/emit.py
 +++ b/recomp/emit.py
 @@ -8,6 +8,9 @@ initialisation.
@@ -869,7 +869,20 @@ index e7189b8..2ffec1e 100644
      if op in ("fcmpu", "fcmpo"):
          return [f"fcmp(c, {f['crfD']}, c.f[{f['A']}], c.f[{f['B']}]);"]
      if op in ("fctiw", "fctiwz"):
-@@ -418,23 +468,23 @@ def emit(ins, addr, fn):
+@@ -407,10 +457,11 @@ def emit(ins, addr, fn):
+         return [f"mtfsf(c, {_h(f['FM'])}, c.f[{f['B']}]);" + (" cr1_rc(c);" if rc else "")]
+     if op == "mtfsfi":
+         sh = 28 - 4 * f["crfD"]
+-        return [f"c.fpscr = (c.fpscr & ~{_h(0xF << sh)}) | {_h(f['IMM'] << sh)};" + (" cr1_rc(c);" if rc else "")]
++        return [f"c.fpscr = (c.fpscr & ~{_h(0xF << sh)}) | {_h(f['IMM'] << sh)};" + (" fp_mode(c);" if sh == 0 else "") + (" cr1_rc(c);" if rc else "")]
+     if op in ("mtfsb0", "mtfsb1"):
+         bit = _h(0x80000000 >> f["crbD"])
+         s = f"c.fpscr &= ~{bit};" if op == "mtfsb0" else f"c.fpscr |= {bit};"
++        if f["crbD"] == 29: s += " fp_mode(c);"        # NI
+         return [s + (" cr1_rc(c);" if rc else "")]
+     if op == "mcrfs":
+         sh = 28 - 4 * f["crfS"]
+@@ -418,23 +469,23 @@ def emit(ins, addr, fn):
  
      # ---- paired singles -------------------------------------------------------------
      if op in _PS or op in _PSMOVE:
@@ -5960,7 +5973,7 @@ index c544428..f3123a7 100644
 +size_t mem_trial_end();
 +void mem_trial_forget();                              // all of memory is about to be written: writable again, at once
 diff --git a/runtime/os.cpp b/runtime/os.cpp
-index aa1274e..9f746c0 100644
+index aa1274e..0694dfe 100644
 --- a/runtime/os.cpp
 +++ b/runtime/os.cpp
 @@ -43,6 +43,7 @@
@@ -5971,7 +5984,7 @@ index aa1274e..9f746c0 100644
  
  namespace {
  
-@@ -109,6 +110,7 @@ void load_regs(PPCContext& c, uint32_t ctx) {
+@@ -109,12 +110,14 @@ void load_regs(PPCContext& c, uint32_t ctx) {
  void thread_body(HostThread* h, uint32_t entry) {
      t_self = h;
      t_ppc = &h->c;
@@ -5979,7 +5992,14 @@ index aa1274e..9f746c0 100644
      try {
          {
              std::unique_lock<std::mutex> lk(g_mx);
-@@ -288,10 +290,13 @@ void clock_block(std::chrono::nanoseconds d) {
+             wait_baton(lk);
+         }
+         PPCContext& c = h->c;
++        fp_mode(c);
+         if (!entry) entry = ld32(h->ctx + CTX_SRR0);
+         uint32_t exit_fn = c.lr;             // OSCreateThread points LR at OSExitThread
+         ppc_call_indirect(c, entry);
+@@ -288,10 +291,13 @@ void clock_block(std::chrono::nanoseconds d) {
  }
  const auto clock_margin = std::chrono::microseconds(200);
  #endif
@@ -5994,7 +6014,7 @@ index aa1274e..9f746c0 100644
          if (left <= nanoseconds(0) || g_kick.exchange(false)) return;
          if (left > clock_margin + microseconds(100)) clock_block(duration_cast<nanoseconds>(left - clock_margin));
          else std::this_thread::yield();
-@@ -320,9 +325,9 @@ void clock_main() {
+@@ -320,9 +326,9 @@ void clock_main() {
      // retraces at the rate VI is programmed for: 59.94 Hz NTSC and EuRGB60,
      // 50 Hz PAL
      auto vi_period = hw_vi_field_period();
@@ -6006,7 +6026,7 @@ index aa1274e..9f746c0 100644
          if (now >= next_vi) {
              hw_vi_retrace();
              vi_period = hw_vi_field_period();
-@@ -342,6 +347,103 @@ void clock_main() {
+@@ -342,6 +348,103 @@ void clock_main() {
      }
  }
  
@@ -6110,7 +6130,7 @@ index aa1274e..9f746c0 100644
  // ---- interrupt delivery -----------------------------------------------------------------------
  void deliver(PPCContext& c, int exc) {
      HostThread* self = t_self;
-@@ -389,12 +491,113 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -389,12 +492,113 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
  }  // namespace
  
  // ---- services ----------------------------------------------------------------------------------
@@ -6226,7 +6246,7 @@ index aa1274e..9f746c0 100644
  
  void ppc_mttb(int upper, uint32_t v) {
      uint64_t tb = os_tb_now();
-@@ -403,6 +606,7 @@ void ppc_mttb(int upper, uint32_t v) {
+@@ -403,6 +607,7 @@ void ppc_mttb(int upper, uint32_t v) {
      g_tb_offset += (int64_t)(want - tb);
      g_dec_deadline += want - tb;               // DEC counts on its own: its deadline moves along
      clock_kick();
@@ -6234,7 +6254,7 @@ index aa1274e..9f746c0 100644
  }
  
  // DEC counts down at the time base rate; the exception is taken when its
-@@ -420,6 +624,7 @@ void ppc_mtdec(uint32_t v) {
+@@ -420,6 +625,7 @@ void ppc_mtdec(uint32_t v) {
          g_dec_deadline = now + v + 1;          // DEC reaches -1 after v + 1 ticks
      }
      clock_kick();
@@ -6242,7 +6262,7 @@ index aa1274e..9f746c0 100644
      if (g_dec_armed && now >= g_dec_deadline) os_raise();
  }
  
-@@ -435,8 +640,25 @@ void os_raise() {
+@@ -435,8 +641,25 @@ void os_raise() {
  
  // Nothing but an interrupt can end the loop: wait for one (with a 1 ms
  // bound, in case a line is raised some other way), then deliver it.
@@ -6269,7 +6289,7 @@ index aa1274e..9f746c0 100644
      if (!g_ppc_pending.load(std::memory_order_relaxed) && (c.msr & MSR_EE)) {
          g_idle_waiting.store(true, std::memory_order_seq_cst);
          if (!g_ppc_pending.load(std::memory_order_seq_cst)) idle_wait();
-@@ -445,26 +667,53 @@ void ppc_idle(PPCContext& c) {
+@@ -445,26 +668,53 @@ void ppc_idle(PPCContext& c) {
      PPC_POLL(c);
  }
  
@@ -6328,7 +6348,7 @@ index aa1274e..9f746c0 100644
  void os_install() {
      g_t0 = Clock::now();
  #ifdef _WIN32
-@@ -481,7 +730,125 @@ void os_install() {
+@@ -481,7 +731,125 @@ void os_install() {
      for (const char* n : {"OSReturnToMenu", "OSRestart", "OSShutdownSystem", "__OSReboot"})
          ppc_hook(n, hle_leave);
      ppc_hook("RealMode", [](PPCContext&) {});  // BAT set-up: the address space is flat already
@@ -6455,7 +6475,7 @@ index aa1274e..9f746c0 100644
  }
  
  // Where the running guest thread is: its registers' summary and call chain.
-@@ -495,6 +862,28 @@ void os_report_running(int depth) {
+@@ -495,6 +863,28 @@ void os_report_running(int depth) {
      rt_backtrace(c, stderr, depth);
  }
  
@@ -6485,10 +6505,18 @@ index aa1274e..9f746c0 100644
  void watch_main(int seconds) {
      for (;;) {
 diff --git a/runtime/ppc.h b/runtime/ppc.h
-index 99351d5..c055cc0 100644
+index 99351d5..b5fd36f 100644
 --- a/runtime/ppc.h
 +++ b/runtime/ppc.h
-@@ -22,12 +22,16 @@
+@@ -17,17 +17,24 @@
+ #include <cstring>
+ #include <cmath>
+ #include <limits>
++#if defined(__SSE2__) || defined(_M_X64)
++#include <xmmintrin.h>
++#endif
+ 
+ #if defined(_MSC_VER) && !defined(__clang__)
  #include <stdlib.h>
  #define PPC_BSWAP16 _byteswap_ushort
  #define PPC_BSWAP32 _byteswap_ulong
@@ -6505,7 +6533,7 @@ index 99351d5..c055cc0 100644
  #define PPC_NOINLINE __attribute__((noinline))
  #endif
  
-@@ -45,22 +49,35 @@ struct PPCContext {
+@@ -45,22 +52,35 @@ struct PPCContext {
      uint32_t reserve;   // lwarx reservation address
  };
  
@@ -6545,7 +6573,7 @@ index 99351d5..c055cc0 100644
  uint32_t ppc_mmio_read(uint32_t addr, int size);
  void     ppc_mmio_write(uint32_t addr, uint32_t value, int size);
  uint32_t ppc_io_read(uint32_t addr, int size);              // any address >= 0xC0000000
-@@ -69,8 +86,8 @@ uint64_t ppc_timebase();
+@@ -69,8 +89,8 @@ uint64_t ppc_timebase();
  void     ppc_mttb(int upper, uint32_t v);
  void     ppc_mtdec(uint32_t v);
  uint32_t ppc_mfdec();
@@ -6556,7 +6584,7 @@ index 99351d5..c055cc0 100644
  uint32_t ppc_lc_dma(uint32_t dma_u, uint32_t dma_l);        // mtspr DMA_L: the locked cache's DMA; returns DMA_L
  void     ppc_wpar_write(uint32_t wpar);                     // mtspr WPAR: the gather buffer's partial burst dropped
  extern uint32_t g_ppc_spr[1024];                            // the processor's own SPRs (HID0/1/2/4, WPAR, DMA)
-@@ -79,20 +96,30 @@ extern uint32_t g_ppc_spr[1024];                            // the processor's o
+@@ -79,20 +99,30 @@ extern uint32_t g_ppc_spr[1024];                            // the processor's o
  // returns the recompiled original, or nullptr if the executable lacks it.
  PPCFunc  ppc_hook(const char* name, PPCFunc fn);
  uint32_t ppc_symbol(const char* name);                      // 0 if not in the list
@@ -6590,7 +6618,7 @@ index 99351d5..c055cc0 100644
      if (v & 0x8000u) PPC_POLL(c);
  }
  
-@@ -100,39 +127,62 @@ static inline void ppc_mtmsr(PPCContext& c, uint32_t v) {
+@@ -100,39 +130,62 @@ static inline void ppc_mtmsr(PPCContext& c, uint32_t v) {
  // Below 0xC0000000 the guest address indexes host memory directly (MEM1 at
  // 0x80000000, MEM2 at 0x90000000). Above it, ppc_io_*: the uncached mirrors
  // (0xC0000000, 0xD0000000), the hardware (0xCC000000-0xCDFFFFFF: GX FIFO
@@ -6664,19 +6692,28 @@ index 99351d5..c055cc0 100644
  static inline void ppc_dcbz(uint32_t ea) {
      ea &= ~31u;
      for (int i = 0; i < 32; i += 4) st32(ea + i, 0);
-@@ -153,6 +203,11 @@ static inline double   as_f64(uint64_t u) { double d; std::memcpy(&d, &u, 8); re
+@@ -153,6 +206,20 @@ static inline double   as_f64(uint64_t u) { double d; std::memcpy(&d, &u, 8); re
  static inline uint64_t as_u64(double d)   { uint64_t u; std::memcpy(&u, &d, 8); return u; }
  static inline float    as_f32(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
  static inline uint32_t as_u32(float f)    { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 +// a single-precision float in guest memory, as the FPRs hold it
 +static inline double ldfs(uint32_t a) { return (double)as_f32(ld32(a)); }
-+static inline void stfs(uint32_t a, double v) { st32(a, as_u32((float)v)); }
++// stfs keeps a number too small for a normal single as it is, NI or not (integers are copied
++// through lfs and stfs too), so it can't be left to the conversion, which fp_mode has flush it
++static inline uint32_t stfs_bits(double v) {
++    const uint64_t u = as_u64(v);
++    const uint32_t e = (uint32_t)(u >> 52) & 0x7FF;
++    if (PPC_LIKELY(e > 896 || !(u << 1))) return as_u32((float)v);
++    const uint32_t sign = (uint32_t)(u >> 32) & 0x80000000u;
++    return e < 874 ? sign : sign | (0x80000000u | ((uint32_t)(u >> 21) & 0x7FFFFFFFu)) >> (905 - e);
++}
++static inline void stfs(uint32_t a, double v) { st32(a, stfs_bits(v)); }
 +static inline double ldfsr(uint32_t a) { return (double)as_f32(ld32r(a)); }
-+static inline void stfsr(uint32_t a, double v) { st32r(a, as_u32((float)v)); }
++static inline void stfsr(uint32_t a, double v) { st32r(a, stfs_bits(v)); }
  
  // ---- condition register -------------------------------------------------------------
  static inline void cr_set(PPCContext& c, int field, bool lt, bool gt, bool eq, bool so) {
-@@ -165,6 +220,8 @@ static inline void cr_cmp_s(PPCContext& c, int field, int32_t a, int32_t b) {
+@@ -165,6 +232,8 @@ static inline void cr_cmp_s(PPCContext& c, int field, int32_t a, int32_t b) {
  static inline void cr_cmp_u(PPCContext& c, int field, uint32_t a, uint32_t b) {
      cr_set(c, field, a < b, a > b, a == b, c.xer_so);
  }
@@ -6685,7 +6722,7 @@ index 99351d5..c055cc0 100644
  static inline void cr0_rc(PPCContext& c, uint32_t v) { cr_cmp_s(c, 0, (int32_t)v, 0); }
  static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPSCR[FX FEX VX OX]
      uint32_t f = c.fpscr;
-@@ -172,7 +229,7 @@ static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPS
+@@ -172,7 +241,7 @@ static inline void cr1_rc(PPCContext& c) {          // FP record form: CR1 = FPS
  }
  static inline uint32_t mfcr(const PPCContext& c) {
      uint32_t v = 0;
@@ -6694,7 +6731,7 @@ index 99351d5..c055cc0 100644
      return v;
  }
  static inline void mtcrf(PPCContext& c, uint32_t crm, uint32_t v) {
-@@ -217,6 +274,7 @@ static inline bool trap_cond(uint32_t to, uint32_t a, uint32_t b) {
+@@ -217,6 +286,7 @@ static inline bool trap_cond(uint32_t to, uint32_t a, uint32_t b) {
  
  // ---- floating point -------------------------------------------------------------------
  static inline double rs(double x) { return (double)(float)x; }     // round to single
@@ -6702,7 +6739,29 @@ index 99351d5..c055cc0 100644
  static inline void fp_single(PPCContext& c, int d, double v) {      // single ops fill ps0 and ps1
      double r = rs(v); c.f[d] = r; c.ps1[d] = r;
  }
-@@ -278,13 +336,50 @@ static inline void ps_quant(uint32_t type, int scale, uint32_t ea, double v, int
+@@ -243,10 +313,21 @@ static inline double fctiw_bits(PPCContext& c, double b, bool truncate) {
+ }
+ static inline double fres(double b) { return rs(1.0 / b); }
+ static inline double frsqrte(double b) { return 1.0 / std::sqrt(b); }
++// FPSCR's NI bit (non-IEEE mode, OSInit turns it on): a result too small for a normal number is
++// 0. Vector code leans on it: a length squared that isn't 0 goes through frsqrte, and the
++// estimate squared doesn't fit a single for one of 1e-40 (inf, then nan). The host's own mode
++// does the same, set for the host thread whenever the guest's FPSCR may have changed
++static inline void fp_mode(const PPCContext& c) {
++#if defined(__SSE2__) || defined(_M_X64)
++    const uint32_t csr = _mm_getcsr(), want = c.fpscr & 4 ? csr | 0x8000u : csr & ~0x8000u;
++    if (csr != want) _mm_setcsr(want);
++#endif
++}
+ static inline void mtfsf(PPCContext& c, uint32_t fm, double b) {
+     uint32_t v = (uint32_t)as_u64(b), m = 0;
+     for (int i = 0; i < 8; ++i) if (fm & (0x80u >> i)) m |= 0xF0000000u >> (i * 4);
+     c.fpscr = (c.fpscr & ~m) | (v & m);
++    fp_mode(c);
+ }
+ 
+ // ---- paired-single quantisation (GQRs) --------------------------------------------------
+@@ -278,13 +359,50 @@ static inline void ps_quant(uint32_t type, int scale, uint32_t ea, double v, int
  }
  static inline int gqr_scale(uint32_t s6) { return (int)(s6 & 0x20 ? s6 | ~0x3Fu : s6); }
  static inline void psq_load(PPCContext& c, int d, uint32_t ea, int w, int i) {

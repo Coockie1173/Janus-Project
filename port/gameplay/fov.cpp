@@ -71,9 +71,25 @@ void ads_fov_apply(uint32_t ctrl) {
     stf(ctrl + kCtrlFov + 4, angle);
 }
 
+//online the others' angle is the game's 49, never our option: the host aims everyone's grenades and
+//rockets (80150920, 80105790) from where that player points on their own screen and this angle
+//(+0x720). with ours at 90 a console player's throw went over twice as far off the middle as they
+//pointed. a Wii host has 49 there
+bool OthersCamera(PPCContext& c, uint32_t ctrl) {
+    const uint32_t view = ld32(kViewSettingsPtr);
+    if (!network_game() || ctrl == local_controller() || !guest_ptr(view)) return false;
+    const float ours = ldf(view + 0x328);
+    if (ours == kGameFov || ours != g_fov_written) return false; //a cutscene's own angle stays
+    stf(view + 0x328, kGameFov);
+    orig_player_camera(c);
+    stf(view + 0x328, ours);
+    return true;
+}
+
 //(controller): only the player on screen, a tank has other things where the aim's blend is
 void PlayerCamera(PPCContext& c) {
     uint32_t ctrl = c.r[3];
+    if (OthersCamera(c, ctrl)) return;
     orig_player_camera(c);
     if (!guest_ptr(ctrl) || ctrl != local_controller() || ld8(kStepAgain) != 0) return;
     if (is_tank(ctrl)) g_aim_zoom = 1;

@@ -17,12 +17,18 @@
 //to scoop more than 512 faces" and stops in its halt (ge_halt, 80297C20, a loop on itself):
 //a mod level in a network game froze that way (build/crashes run.log of 2026-10-07, frame
 //23542, a body of size 0.1 that was nan the step before as well)
+//those bodies were grenades: the runtime didn't flush tiny results to 0 as the game asks (FPSCR's
+//non-IEEE bit, wiikit's fp_mode), and a contact's length of 1e-20 came out as nan
 //so the step of such an object (ge_object_step, the world's step calls it for each) is left
 //out and what it is gets logged, and the halt ends the game with a report instead of a
 //window that stands still
 #include "ge.h"
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <unordered_map>
 
 namespace ge
 {
@@ -34,6 +40,9 @@ const uint32_t kBodyPlace = 0x68, kBodyPlaceBefore = 0x78;
 const uint32_t kCurrentLevel = 0x805D1804;
 const uint32_t kObjectShape = 0x118; //the object's swept shape
 const uint32_t kBodyTurn = 0x190; //a turning body's quaternion
+const uint32_t kBodySpeed = 0x88;
+const float kWildSpeed = 200.0f; //m/s
+const uint32_t kBodyWords = 0x240 / 4; //GE_SWEEPLOG: what of a body is logged when it breaks
 const uint32_t kMaxSteps = 64;
 const int kMaxReports = 32;
 PPCFunc orig_sweep_update = nullptr, orig_object_step = nullptr, orig_halt = nullptr;
@@ -78,6 +87,21 @@ bool Finite(uint32_t at)
 	return std::isfinite(ldf(at)) && std::isfinite(ldf(at + 4)) && std::isfinite(ldf(at + 8));
 }
 
+//GE_SWEEPLOG: a body that isn't anywhere any more, or is faster than anything in the game
+template <class Words> bool Wild(const Words& body)
+{
+	float v[3];
+	std::memcpy(v, &body[kBodySpeed / 4], sizeof v);
+	return !(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < kWildSpeed * kWildSpeed);
+}
+
+template <class Words> void LogBody(uint32_t body, const Words& was, const Words& now, const char* when)
+{
+	rt_log("goldeneye: body %08X went wild %s (frame %u):", body, when, ld32(kFrameCount));
+	for (uint32_t i = 0; i < kBodyWords; ++i)
+		if (was[i] != now[i]) rt_log("goldeneye:   +%03X %08X %g > %08X %g", i * 4, was[i], std::bit_cast<float>(was[i]), now[i], std::bit_cast<float>(now[i]));
+}
+
 //(object, f1 time step)
 void ObjectStep(PPCContext& c)
 {
@@ -85,7 +109,20 @@ void ObjectStep(PPCContext& c)
 	uint32_t body = guest_ptr(shape) ? ShapeBody(shape) : 0;
 	if (!body || Finite(body + kBodyPlace))
 	{
+		if (!g_log || !body)
+		{
+			orig_object_step(c);
+			return;
+		}
+		static std::unordered_map<uint32_t, std::array<uint32_t, kBodyWords>> last; //as its last step left it
+		std::array<uint32_t, kBodyWords> was;
+		for (uint32_t i = 0; i < kBodyWords; ++i) was[i] = ld32(body + i * 4);
+		const auto before = last.find(body);
+		if (before != last.end() && !Wild(before->second) && Wild(was)) LogBody(body, before->second, was, "between its steps");
 		orig_object_step(c);
+		std::array<uint32_t, kBodyWords>& now = last[body];
+		for (uint32_t i = 0; i < kBodyWords; ++i) now[i] = ld32(body + i * 4);
+		if (!Wild(was) && Wild(now)) LogBody(body, was, now, "in its step");
 		return;
 	}
 	if (g_lost_reports++ >= kMaxReports) return;
