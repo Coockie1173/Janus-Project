@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace ge
 {
@@ -56,6 +57,7 @@ private:
 	ImGuiContext* m_pOuter = nullptr;
 	bool m_Input = false;
 	std::shared_ptr<const PopPicture> m_pPicture;
+	std::vector<std::shared_ptr<PopPicture>> m_Pictures; //to fill again
 	std::unique_ptr<PopRenderer> m_pRenderer;
 };
 
