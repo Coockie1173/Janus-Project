@@ -11,6 +11,8 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ge {
 
@@ -114,6 +116,101 @@ bool OwnedCode(uint32_t at)
 	return false;
 }
 
+//a patch too big for one file comes in a chain (the server's docs/chunked_live_patch_loader.md):
+//behind the writes is a table, "GECH", a byte 1, the file's number from 1, how many there are, a byte
+//(1: there's more behind it, for writes into the heap), the crc of all before it with the words
+//expected at each address after it. on a console the first file's code asks for the next one,
+//Patch<name>_2.bin, and gives each to _APPLYING_PATCH_ once it's checked. here ApplyPatch asks:
+//the first is applied by itself (its writes come before the rest on a console too), the others are kept
+//until the last is here and then looked at together with it, what a patch is only shows in all of it
+//a host that took the first alone read the commands of consoles with client-owned players wrong
+//the words expected aren't looked at: the code they're about isn't written here
+const uint32_t kChainMark = 0x47454348, kChainWords = 12; //the table's size before the expected words
+const uint32_t kNameToken = 0x806EBD48; //what stands for <name>, a pointer to "US0R" (0 before a login)
+const uint32_t kChainName = 0x800048DC; //where the console's hook makes its own, "US0R_2"
+const uint32_t kConnected = 0x805D95B5, kTaskQueue = 0x805DDA8C, kTaskClass = 0x8057D570, kTaskName = 0x8057B2D0;
+const uint32_t kTaskSize = 0x3C, kTaskKind = 0x23;
+const uint32_t kAlloc = 0x802A4A90, kCopyString = 0x803748E0, kQueueTask = 0x801FCC60;
+
+using Pokes = std::vector<std::pair<uint32_t, uint32_t>>;
+struct Chain
+{
+	uint32_t version{ 0 }, count{ 0 }, next{ 0 }; //next: the file asked for, 0 when none is
+	uint32_t name{ 0 }; //the token's own pointer while ours is in its place
+	Pokes pokes; //of the files so far
+	size_t first{ 0 }; //how many of them the first file's
+};
+Chain g_chain;
+
+struct ChainTable { uint32_t index{ 0 }, count{ 0 }; bool whole{ false }; }; //index 0: no chain
+
+ChainTable ReadChainTable()
+{
+	const uint32_t pokes = ld32(kPatchCopy + kPatchPokes);
+	if (pokes > (kPatchSize - kPatchPokeData - kChainWords) / 12) return {};
+	const uint32_t at = kPatchCopy + kPatchPokeData + pokes * 8;
+	if (ld32(at) != kChainMark || ld8(at + 4) != 1) return {};
+	ChainTable t{ ld8(at + 5), ld8(at + 6), false };
+	if (t.index < 1 || t.index > t.count) return {};
+	uint32_t crc = ~0u;
+	const auto add = [&crc](uint32_t from, uint32_t size)
+	{
+		for (uint32_t i = 0; i < size; ++i)
+		{
+			crc ^= ld8(from + i);
+			for (int bit = 0; bit < 8; ++bit) crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
+		}
+	};
+	add(kPatchCopy, kPatchPokeData + pokes * 8);
+	add(at + kChainWords, pokes * 4);
+	t.whole = ~crc == ld32(at + 8);
+	return t;
+}
+
+void ChainNameBack()
+{
+	if (g_chain.name) st32(kNameToken, g_chain.name);
+	g_chain.name = 0;
+}
+
+//the same task the game made for the first file, for the next one
+void AskForNext(PPCContext& c, uint32_t index)
+{
+	static const PPCFunc alloc = ppc_lookup(kAlloc), copy = ppc_lookup(kCopyString), queue = ppc_lookup(kQueueTask);
+	const uint32_t name = ld32(kNameToken);
+	if (!alloc || !copy || !queue || !guest_ptr(name) || !ld8(kConnected))
+	{
+		rt_log("goldeneye: the live patch's file %u can't be asked for", index);
+		return;
+	}
+	PPCContext call{ c };
+	call.r[3] = kTaskSize;
+	alloc(call);
+	const uint32_t task = call.r[3];
+	if (!guest_ptr(task)) return;
+	for (uint32_t i = 0; i < kTaskSize; i += 4) st32(task + i, 0);
+	st32(task, kTaskClass);
+	st32(task + 0x8, ~0u);
+	st32(task + 0xC, kTaskKind);
+	st32(task + 0x18, 0x3D);
+	call = c;
+	call.r[3] = task + 4;
+	call.r[4] = kTaskName;
+	copy(call);
+	for (uint32_t i = 0; i < 4; ++i) st8(kChainName + i, ld8(name + i));
+	char number[8]{};
+	std::snprintf(number, sizeof number, "_%u", index);
+	for (uint32_t i = 0; i < sizeof number; ++i) st8(kChainName + 4 + i, (uint8_t)number[i]);
+	g_chain.name = name;
+	st32(kNameToken, kChainName);
+	g_chain.next = index;
+	call = c;
+	call.r[3] = kTaskQueue;
+	call.r[4] = task;
+	call.r[5] = ~0u;
+	queue(call);
+}
+
 //(the patch file's data)
 void ApplyPatch(PPCContext& c)
 {
@@ -140,6 +237,9 @@ void ApplyPatch(PPCContext& c)
 			for (uint32_t i = 0; i < kPatchSize; ++i) st8(kPatchCopy + i, i < got ? bytes[i] : 0);
 			rt_log("goldeneye: the live patch is %s, not the server's", path);
 		}
+	ChainNameBack();
+	const ChainTable table = ReadChainTable();
+	const uint32_t asked = std::exchange(g_chain.next, 0);
 	const uint32_t game = ld32(kPatchCopy + kPatchGameVersion), version = ld32(kPatchCopy + kPatchVersion);
 	uint32_t expected = ld32(kExpectedGameVersion);
 	if (const char* e = std::getenv("GE_PATCH_GAME_VERSION")) expected = (uint32_t)std::strtoul(e, nullptr, 16);
@@ -152,14 +252,48 @@ void ApplyPatch(PPCContext& c)
 		outpost_from_patch({});
 		g_welcome = false;
 		g_patch_tick = 0;
+		g_chain = {};
 		return;
 	}
-	const uint32_t pokes = std::min(ld32(kPatchCopy + kPatchPokes), (kPatchSize - kPatchPokeData) / 8);
+	Pokes all;
+	for (uint32_t i = 0, n = std::min(ld32(kPatchCopy + kPatchPokes), (kPatchSize - kPatchPokeData) / 8); i < n; ++i)
+		all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
+	size_t done = 0; //the first file's writes, made when it came: what they're to may have changed since
+	if (table.index > 1 || (asked && !table.index))
+	{
+		if (table.index != asked || !table.whole || version != g_chain.version || table.count != g_chain.count)
+		{
+			rt_log("goldeneye: the live patch's file %u of %u (version %08X, %s) isn't the one asked for (%u of %u, version %08X): the chain ends", table.index, table.count, version,
+				table.whole ? "whole" : "not whole", asked, g_chain.count, g_chain.version);
+			g_chain = {};
+			return;
+		}
+		rt_log("goldeneye: the live patch's file %u of %u: %u pokes", table.index, table.count, (unsigned)all.size());
+		g_chain.pokes.insert(g_chain.pokes.end(), all.begin(), all.end());
+		if (table.index < table.count)
+		{
+			AskForNext(c, table.index + 1);
+			return;
+		}
+		all.swap(g_chain.pokes);
+		done = g_chain.first;
+		g_chain = {};
+	}
+	else if (table.index == 1 && table.count > 1)
+	{
+		rt_log("goldeneye: the server's live patch is %u files", table.count);
+		g_chain = {};
+		g_chain.version = version;
+		g_chain.count = table.count;
+		g_chain.pokes = all;
+		g_chain.first = all.size();
+	}
+	const uint32_t pokes = (uint32_t)all.size();
 	int owned = 0;
 	bool ownStates = false;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
-		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		const auto [at, word] = all[i];
 		if (at == kOwnedMark && word == kOwnedMarkWord) owned = 1;
 		else if (at == kOwnedMark && word == kOwnedMarkWord2) owned = 2;
 		else if (word == kOwnedStatesWord && InAny(at, kOwnedCaves)) ownStates = true;
@@ -170,7 +304,7 @@ void ApplyPatch(PPCContext& c)
 	uint32_t welcomeWords = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
-		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		const auto [at, word] = all[i];
 		if (at == kWelcomeHook && word == kWelcomeHookWord) welcomeHook = true;
 		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
 	}
@@ -180,14 +314,12 @@ void ApplyPatch(PPCContext& c)
 	uint32_t characterHooks = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
-		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		const auto [at, word] = all[i];
 		if (at == kCharacterCave.from && word == kCharacterMagic) characters = true;
 		for (size_t h = 0; h < std::size(kCharacterHooks); ++h)
 			if (at == kCharacterHooks[h] && BranchInto(at, word, kCharacterCave)) characterHooks |= 1u << h;
 	}
 	characters = characters && characterHooks == (1u << std::size(kCharacterHooks)) - 1;
-	std::vector<std::pair<uint32_t, uint32_t>> all;
-	for (uint32_t i = 0; i < pokes; ++i) all.emplace_back(ld32(kPatchCopy + kPatchPokeData + i * 8), ld32(kPatchCopy + kPatchPokeData + i * 8 + 4));
 	estate_from_patch(all);
 	outpost_from_patch(all);
 	float tick = 0;
@@ -199,10 +331,10 @@ void ApplyPatch(PPCContext& c)
 	uint32_t made = 0, ours = 0, code = 0, elsewhere = 0, logged = 0, shots = 0;
 	for (uint32_t i = 0; i < pokes; ++i)
 	{
-		const uint32_t at = ld32(kPatchCopy + kPatchPokeData + i * 8), word = ld32(kPatchCopy + kPatchPokeData + i * 8 + 4);
+		const auto [at, word] = all[i];
 		const char* what;
 		if (at & 3) { ++elsewhere; what = "left out (not aligned)"; }
-		else if (InAny(at, kDolData)) { st32(at, word); ++made; what = "made"; }
+		else if (InAny(at, kDolData)) { if (i >= done) st32(at, word); ++made; what = "made"; }
 		else if (hits_poke(at)) { ++ours; ++shots; what = "who shot first, done here (always)"; }
 		else if (characters && CharacterCode(at)) { ++ours; what = "online characters, done here"; }
 		else if (owned && OwnedCode(at)) { ++ours; what = "client-owned players, done here"; }
@@ -236,6 +368,7 @@ void ApplyPatch(PPCContext& c)
 	g_welcome = welcome;
 	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s%s, %u into code and %u elsewhere left out",
 		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", characters ? " (online characters)" : "", code, elsewhere);
+	if (g_chain.count) AskForNext(c, 2);
 }
 
 } //namespace
