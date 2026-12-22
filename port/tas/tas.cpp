@@ -18,6 +18,7 @@
 #include "ui/popwindow.h"
 #include "cheats/cheats.h"
 #include "mods/mods.h"
+#include "speedrun/splits.h"
 #include <climits>
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -694,6 +695,7 @@ int RunWindow(OwnWindow& u, void (*draw)(void), int w, int h)
 				ImFontConfig c;
 				c.SizePixels = 15;
 				atlas->AddFontDefault(&c);
+				menu_font_add(atlas); //its second one, for a window that wants the menus' look
 			}))
 		{
 			u.closed = true; //the library takes it as closed
