@@ -1363,7 +1363,7 @@ index 0000000..6e6b7c3
 +        out.append(text)
 +    return out
 diff --git a/runtime/audio.cpp b/runtime/audio.cpp
-index 4050960..6fec003 100644
+index 4050960..5df0e65 100644
 --- a/runtime/audio.cpp
 +++ b/runtime/audio.cpp
 @@ -11,6 +11,9 @@
@@ -1396,7 +1396,7 @@ index 4050960..6fec003 100644
  uint32_t dump_rate = 0, dump_bytes = 0;
  
  void wav_header(FILE* f, uint32_t rate, uint32_t bytes) {
-@@ -70,8 +76,78 @@ void audio_init(bool enabled) {
+@@ -70,8 +76,92 @@ void audio_init(bool enabled) {
      rt_log("audio: %s", SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(stream)));
  }
  
@@ -1417,6 +1417,20 @@ index 4050960..6fec003 100644
 +    std::lock_guard<std::mutex> lk(cap_mx);
 +    if (!cap_wav) return;
 +    if (!cap_rate) cap_rate = rate;
++    const double speed = rt_shown_speed();
++    if (speed <= 0) return;                          // stopped: not in it
++    static std::vector<int16_t> slow;
++    if (speed != 1) {                                // slow motion: stretched, lower with it
++        const uint32_t n = std::max(1u, (uint32_t)((double)frames / speed));
++        slow.assign((size_t)n * 2, 0);
++        for (uint32_t i = 0; lr && i < n; ++i) {
++            const double x = (double)i * speed;
++            const uint32_t a = std::min((uint32_t)x, frames - 1), b = std::min(a + 1, frames - 1);
++            for (int ch = 0; ch < 2; ++ch) slow[i * 2 + ch] = (int16_t)(lr[a * 2 + ch] + (lr[b * 2 + ch] - lr[a * 2 + ch]) * (x - a));
++        }
++        if (lr) lr = slow.data();
++        frames = n;
++    }
 +    const double at = (double)(rt_shown_ns() - cap_t0) / 1e9;   // where this block ends
 +    if (at <= 0) return;
 +    const double want = at * cap_rate - frames;     // where it starts, in sample frames
@@ -1476,7 +1490,7 @@ index 4050960..6fec003 100644
      static std::vector<int16_t> lr;
      lr.resize(2 * (size_t)frames);
      for (uint32_t i = 0; i < frames; ++i) {
-@@ -79,6 +155,7 @@ void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate) {
+@@ -79,6 +169,7 @@ void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate) {
          lr[2 * i + 1] = (int16_t)(p[0] << 8 | p[1]);  // right
          lr[2 * i] = (int16_t)(p[2] << 8 | p[3]);      // left
      }
@@ -1484,7 +1498,7 @@ index 4050960..6fec003 100644
      if (dump) {
          if (!dump_rate) dump_rate = rate;
          std::fwrite(lr.data(), 2, lr.size(), dump);  // little-endian hosts
-@@ -89,36 +166,55 @@ void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate) {
+@@ -89,36 +180,55 @@ void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate) {
              std::fflush(dump);
          }
      }
@@ -4118,7 +4132,7 @@ index 8463d7e..70c4df6 100644
  KPADInitEx             # KPADInit's body; games of 2010 call it directly
  KPADReset
 diff --git a/runtime/hw.cpp b/runtime/hw.cpp
-index c53d227..151f52d 100644
+index c53d227..0ef6e60 100644
 --- a/runtime/hw.cpp
 +++ b/runtime/hw.cpp
 @@ -25,13 +25,16 @@
@@ -4344,7 +4358,19 @@ index c53d227..151f52d 100644
  std::chrono::steady_clock::time_point ar_tick();
  std::chrono::steady_clock::time_point di_tick();
  
-@@ -893,7 +967,7 @@ std::chrono::steady_clock::time_point hw_tick() {
+@@ -876,6 +950,11 @@ bool hw_external_pending() {
+     di_tick();
+     return (pi_cause() & pi_mask & ~PI_RSWST) != 0;
+ }
++// the same as it stands, for a report: no device moves on (the watch's thread did that to the guest's run)
++bool hw_external_line() {
++    std::lock_guard<std::recursive_mutex> lk(g_hw);
++    return (pi_cause() & pi_mask & ~PI_RSWST) != 0;
++}
+ 
+ std::chrono::steady_clock::time_point ai_tick();
+ std::chrono::steady_clock::time_point ar_tick();
+@@ -893,7 +972,7 @@ std::chrono::steady_clock::time_point hw_tick() {
  }
  
  std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
@@ -4353,7 +4379,7 @@ index c53d227..151f52d 100644
      if (!di_busy) return now + std::chrono::milliseconds(100);
      if (now < di_done) return di_done;
      di_busy = false;
-@@ -903,7 +977,7 @@ std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
+@@ -903,7 +982,7 @@ std::chrono::steady_clock::time_point di_tick() {    // a disc command's end
  }
  
  std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its interrupt
@@ -4362,7 +4388,7 @@ index c53d227..151f52d 100644
      if (!ar_busy) return now + std::chrono::milliseconds(100);
      if (now < ar_done) return ar_done;
      ar_busy = false;
-@@ -912,8 +986,14 @@ std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its i
+@@ -912,8 +991,14 @@ std::chrono::steady_clock::time_point ar_tick() {    // an ARAM DMA's end: its i
      return now + std::chrono::milliseconds(100);
  }
  
@@ -4378,7 +4404,7 @@ index c53d227..151f52d 100644
      if (!ai_dma_on || ai_dma_period.count() <= 0) return now + std::chrono::milliseconds(100);
      if (now >= ai_dma_next) {
          // The next block waits for the guest's mix of it: its AI interrupt
-@@ -922,6 +1002,11 @@ std::chrono::steady_clock::time_point ai_tick() {
+@@ -922,6 +1007,11 @@ std::chrono::steady_clock::time_point ai_tick() {
          // without its frame is a gap in the sound. The host's audio queue
          // absorbs the wait.
          bool ready = ai_frame_ready();
@@ -4390,7 +4416,7 @@ index c53d227..151f52d 100644
          if (!ready && now - ai_dma_next < std::chrono::milliseconds(50))
              return now + std::chrono::microseconds(250);
          ai_dma_block();
-@@ -930,7 +1015,7 @@ std::chrono::steady_clock::time_point ai_tick() {
+@@ -930,7 +1020,7 @@ std::chrono::steady_clock::time_point ai_tick() {
          // game stopped mixing) or a long stall starts it afresh: catching up
          // then would only give up on the blocks after it too
          ai_dma_next += ai_dma_period;
@@ -4399,7 +4425,7 @@ index c53d227..151f52d 100644
          os_raise();
      }
      return ai_dma_next;
-@@ -1004,3 +1089,56 @@ void hw_init() {
+@@ -1004,3 +1094,56 @@ void hw_init() {
      if (g_gamecube) aram.assign(0x01000000, 0);
      vi_frame_tb = os_tb_now();
  }
@@ -4457,7 +4483,7 @@ index c53d227..151f52d 100644
 +    if (io.applying) ai_dma_period = std::chrono::nanoseconds(period);
 +}
 diff --git a/runtime/ios.cpp b/runtime/ios.cpp
-index 23d837a..3311738 100644
+index 23d837a..4ffb8ac 100644
 --- a/runtime/ios.cpp
 +++ b/runtime/ios.cpp
 @@ -25,18 +25,41 @@
@@ -4577,17 +4603,200 @@ index 23d837a..3311738 100644
      if (path == "/dev/di") d = std::make_unique<DI>();
      else if (path == "/dev/fs") d = std::make_unique<FS>();
      else if (path == "/dev/es") d = std::make_unique<ES>();
-@@ -395,7 +441,8 @@ void reply(uint32_t addr, int32_t result) {
+@@ -395,10 +441,191 @@ void reply(uint32_t addr, int32_t result) {
      wr32(addr, 8);
      wr32(addr + 4, (uint32_t)result);
      wr32(addr + 8, cmd);
 -    replies.push_back({addr, Clock::now() + kReplyLatency});
 +    replies.push_back({addr, rt_now() + kReplyLatency});
 +    os_event_at(replies.back().due);
++}
++
++// ---- the tape (rt.h) --------------------------------------------------------------------------
++// A record: its kind, then
++//   kCall   the call's digest, its result, then what it wrote
++//   kLate   how many turns of net_update since the last of these, the request, its result, what it wrote
++//   kNested the same inside a call (a socket closed under its waiting calls): the request, its result, what it wrote
++// What a call writes is where the request says, so only the bytes are kept (outs_of).
++RtTape* g_tape = nullptr;
++enum : uint8_t { kCall = 0, kLate = 1, kNested = 2 };
++enum class OutLen : uint8_t { kAll, kResult, kWord };  // all of it, as many bytes as the result, as many as the call's first word says
++struct OutSpan { uint32_t addr, size; OutLen len; };
++using Outs = std::vector<OutSpan>;
++std::map<uint32_t, Outs> g_tape_waits;                // the pending calls
++uint32_t g_tape_turns = 0;
++bool g_tape_in_call = false;
++
++struct TapeDevice : Device {                          // playing: what stands for a device
++    void close() override {}
++};
++bool taped_path(const std::string& p) {
++    if (p.rfind("/dev/", 0) == 0) return p.rfind("/dev/net/", 0) == 0 || p == "/dev/fs";
++    return !p.empty() && p[0] == '/';                 // a file of the NAND
++}
++
++struct TapeOut {
++    std::vector<uint8_t> b;
++    void u8(uint8_t v) { b.push_back(v); }
++    void num(uint64_t v) { while (v >= 0x80) { b.push_back((uint8_t)(v | 0x80)); v >>= 7; } b.push_back((uint8_t)v); }
++    void sig(int64_t v) { num((uint64_t)(v << 1) ^ (uint64_t)(v >> 63)); }
++};
++struct TapeIn {
++    const uint8_t* p; const uint8_t* end;
++    bool ok = true;
++    uint8_t u8() { if (p >= end) { ok = false; return 0; } return *p++; }
++    uint64_t num() { uint64_t v = 0; for (int s = 0; s < 64; s += 7) { uint8_t x = u8(); v |= (uint64_t)(x & 0x7F) << s; if (!(x & 0x80)) break; } return v; }
++    int64_t sig() { uint64_t v = num(); return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
++};
++
++uint32_t span_len(const OutSpan& o, int32_t result, uint32_t word) {
++    if (o.len == OutLen::kAll) return o.size;
++    int32_t n = o.len == OutLen::kResult ? result : (int32_t)word;
++    return n <= 0 ? 0 : std::min((uint32_t)n, o.size);
++}
++void put_outs(TapeOut& t, const Outs& outs, int32_t result) {
++    uint32_t word = !outs.empty() && outs[0].size >= 4 ? rd32(outs[0].addr) : 0;
++    for (const OutSpan& o : outs) {
++        uint32_t n = span_len(o, result, word);
++        t.num(n);
++        t.b.insert(t.b.end(), host(o.addr), host(o.addr) + n);
++    }
++}
++bool take_outs(TapeIn& t, const Outs& outs) {
++    for (const OutSpan& o : outs) {
++        uint64_t n = t.num();
++        if (!t.ok || n > o.size || n > (uint64_t)(t.end - t.p)) return false;
++        if (n) std::memcpy(host(o.addr), t.p, (size_t)n);
++        t.p += n;
++    }
++    return t.ok;
++}
++
++// where a call's answer goes, and a byte that tells the call from others (what it sends in it)
++Outs outs_of(uint32_t addr, const std::string& name, uint8_t& digest) {
++    Outs outs;
++    uint32_t h = 2166136261u;
++    auto mix = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
++    auto bytes = [&](uint32_t a, uint32_t n) { for (uint32_t i = 0; i < std::min(n, 4096u); ++i) mix(ld8(a + i)); };
++    uint32_t cmd = rd32(addr), a0 = rd32(addr + 0x0C), a1 = rd32(addr + 0x10), a2 = rd32(addr + 0x14), a3 = rd32(addr + 0x18),
++             a4 = rd32(addr + 0x1C);
++    mix(cmd); mix(rd32(addr + 8));
++    if (cmd == 1) for (char ch : name) mix((uint8_t)ch);
++    if (cmd == 3) { mix(a1); outs.push_back({virt(a0), a1, OutLen::kResult}); }
++    if (cmd == 4) bytes(virt(a0), a1);
++    if (cmd == 5) { mix(a0); mix(a1); }
++    if (cmd == 6) {
++        mix(a0);
++        if (a1) bytes(virt(a1), a2);
++        if (a3 && a4) outs.push_back({virt(a3), a4, OutLen::kAll});
++    }
++    if (cmd == 7) {
++        mix(a0);
++        const bool ip = name == "/dev/net/ip/top", ssl = name == "/dev/net/ssl";
++        uint32_t vec = virt(a3);
++        for (uint32_t i = 0; i < a1 + a2; ++i) {
++            uint32_t p = rd32(vec + 8 * i), n = rd32(vec + 8 * i + 4);
++            if (!p || !n) continue;
++            p = virt(p);
++            if (ssl) {                                // its first input takes the result, a read's second the data
++                if (i == 0) outs.push_back({p, std::min(n, 4u), OutLen::kAll});
++                else if (i < a1 && a0 == 4) outs.push_back({p, n, OutLen::kWord});
++            } else if (i < a1) bytes(p, n);
++            else outs.push_back({p, n, ip && a0 == 12 && i == a1 ? OutLen::kResult : OutLen::kAll});
++        }
++    }
++    digest = (uint8_t)(h ^ h >> 8 ^ h >> 16 ^ h >> 24);
++    return outs;
  }
  
++// a pending call is answered (recording, or no tape)
++void late_reply(uint32_t req, int32_t result) {
++    if (g_tape && !g_tape->playing) {
++        TapeOut t;
++        t.u8(g_tape_in_call ? kNested : kLate);
++        if (!g_tape_in_call) { t.num(g_tape_turns); g_tape_turns = 0; }
++        t.num(req);
++        t.sig(result);
++        put_outs(t, g_tape_waits[req], result);
++        g_tape_waits.erase(req);
++        g_tape->put(t.b.data(), t.b.size());
++    }
++    reply(req, result);
++}
++// playing: the next record if it is of this kind
++bool tape_next(uint8_t kind, TapeIn& t) {
++    const uint8_t* d = nullptr;
++    size_t n = 0;
++    if (!g_tape->peek(d, n) || !n || d[0] != kind) return false;
++    t = TapeIn{d + 1, d + n};
++    return true;
++}
++bool tape_late(TapeIn t) {                            // its request answered from the tape
++    uint32_t req = (uint32_t)t.num();
++    int32_t result = (int32_t)t.sig();
++    auto w = g_tape_waits.find(req);
++    if (w == g_tape_waits.end()) { g_tape->lost("an answer to a call that isn't waiting"); return false; }
++    bool ok = take_outs(t, w->second);
++    g_tape_waits.erase(w);
++    g_tape->take();
++    if (!ok) { g_tape->lost("an answer that doesn't fit its call"); return false; }
++    reply(req, result);
++    return true;
++}
++bool tape_turn() {                                    // net_update's turn
++    ++g_tape_turns;
++    if (!g_tape->playing) return net_update();
++    TapeIn t{nullptr, nullptr};
++    while (tape_next(kLate, t)) {
++        uint32_t turns = (uint32_t)t.num();
++        if (turns > g_tape_turns) break;
++        if (turns < g_tape_turns) { g_tape->lost("an answer that should have come before"); break; }
++        g_tape_turns = 0;
++        if (!tape_late(t)) break;
++    }
++    return !g_tape_waits.empty();
++}
++
++int32_t execute_untaped(uint32_t addr);
  int32_t execute(uint32_t addr) {
-@@ -464,7 +511,7 @@ void update() {
++    if (!g_tape) return execute_untaped(addr);
++    uint32_t cmd = rd32(addr), fd = rd32(addr + 8);
++    std::string name = cmd == 1 ? guest_cstr(virt(rd32(addr + 0x0C)), 64) : fd < 32 && g_fds[fd] ? g_fds[fd]->name : std::string();
++    if (!taped_path(name)) return execute_untaped(addr);
++    uint8_t digest = 0;
++    Outs outs = outs_of(addr, name, digest);
++    if (!g_tape->playing) {
++        g_tape_in_call = true;
++        int32_t r = execute_untaped(addr);
++        g_tape_in_call = false;
++        TapeOut t;
++        t.u8(kCall);
++        t.u8(digest);
++        t.sig(r);
++        put_outs(t, outs, r);                         // (a pending one has written too: a poll clears its answers first)
++        if (r == PENDING) g_tape_waits[addr] = std::move(outs);
++        g_tape->put(t.b.data(), t.b.size());
++        return r;
++    }
++    TapeIn t{nullptr, nullptr};
++    while (tape_next(kNested, t)) if (!tape_late(t)) return IPC_EINVAL;
++    if (!tape_next(kCall, t)) { g_tape->lost("the game calls " + name + ", the tape goes on with something else"); return IPC_EINVAL; }
++    uint8_t was = t.u8();
++    int32_t r = (int32_t)t.sig();
++    if (was != digest) { g_tape->lost("another call of " + name + " than the tape's"); return IPC_EINVAL; }
++    if (!take_outs(t, outs)) { g_tape->lost("an answer of " + name + " that doesn't fit"); return IPC_EINVAL; }
++    if (r == PENDING) g_tape_waits[addr] = std::move(outs);
++    g_tape->take();
++    if (cmd == 1 && r >= 0 && r < 32) { g_fds[r] = std::make_unique<TapeDevice>(); g_fds[r]->name = name; }
++    if (cmd == 2) g_fds[fd].reset();
++    return r;
++}
++
++int32_t execute_untaped(uint32_t addr) {
+     uint32_t cmd = rd32(addr), fd = rd32(addr + 8);
+     uint32_t a0 = rd32(addr + 0x0C), a1 = rd32(addr + 0x10), a2 = rd32(addr + 0x14), a3 = rd32(addr + 0x18),
+              a4 = rd32(addr + 0x1C);
+@@ -464,7 +691,7 @@ void update() {
          if (r != PENDING) reply(addr, r);
          return;
      }
@@ -4596,7 +4805,7 @@ index 23d837a..3311738 100644
          arm_msg = replies.front().addr & 0x7FFFFFFFu; // physical
          replies.pop_front();
          ctrl.y1 = true;
-@@ -516,14 +563,23 @@ uint32_t ios_ipc_read(uint32_t reg) {
+@@ -516,14 +743,24 @@ uint32_t ios_ipc_read(uint32_t reg) {
  }
  
  void ios_idle() {
@@ -4607,7 +4816,7 @@ index 23d837a..3311738 100644
  }
  
  Clock::time_point ios_tick() {
-+    bool waiting = net_update();                      // network calls that would have blocked
++    bool waiting = g_tape ? tape_turn() : net_update();                      // network calls that would have blocked
      update();
 -    return replies.empty() ? Clock::time_point::max() : replies.front().due;
 +    auto next = replies.empty() ? Clock::time_point::max() : replies.front().due;
@@ -4617,12 +4826,13 @@ index 23d837a..3311738 100644
 +void ios_net_add_host(const char* name, const char* address) {
 +    g_hosts[lower(name)] = address;
 +}
++void rt_set_tape(RtTape* tape) { g_tape = tape; }
 +void ios_net_log(bool on) {
 +    g_net_log = on;
  }
  
  void ios_irq_flag_clear(uint32_t v) {
-@@ -547,3 +603,62 @@ void ios_init(const char* extract_dir, const char* nand_root) {
+@@ -547,3 +784,62 @@ void ios_init(const char* extract_dir, const char* nand_root) {
      for (const char* d : {"/shared2/sys", "/tmp", "/sys"}) fs::create_directories(g_nand + d);
      fs::create_directories(g_nand + data);
  }
@@ -4687,10 +4897,10 @@ index 23d837a..3311738 100644
 +}
 diff --git a/runtime/ios_net.h b/runtime/ios_net.h
 new file mode 100644
-index 0000000..2cba62a
+index 0000000..1a3b561
 --- /dev/null
 +++ b/runtime/ios_net.h
-@@ -0,0 +1,887 @@
+@@ -0,0 +1,910 @@
 +// wiikit runtime — IOS's network devices, in high-level emulation. Included by
 +// ios.cpp, inside its namespace.
 +//
@@ -4916,6 +5126,14 @@ index 0000000..2cba62a
 +    g_net_stats = NetStats{};
 +}
 +
++// what a resolver's thread found (deterministic mode: taken by net_update)
++struct NetDone { uint32_t req; std::function<int32_t()> apply; };
++std::mutex g_net_done_mx;
++std::vector<NetDone> g_net_done;
++int g_net_asked = 0;
++
++void late_reply(uint32_t req, int32_t result);        // a pending call's (ios.cpp: the tape has it too)
++
 +bool net_update() {                                   // by the clock thread; true while calls wait
 +    auto now = Clock::now();
 +    net_release(now);
@@ -4927,8 +5145,17 @@ index 0000000..2cba62a
 +        if (done) {
 +            uint32_t req = op.req;
 +            g_netops.erase(g_netops.begin() + (long)i);
-+            reply(req, r);
++            late_reply(req, r);
 +        } else ++i;
++    }
++    if (rt_deterministic()) {                         // the resolver's answers, on the guest's thread
++        std::vector<NetDone> done;
++        {
++            std::lock_guard<std::mutex> lk(g_net_done_mx);
++            done.swap(g_net_done);
++        }
++        for (NetDone& d : done) { --g_net_asked; late_reply(d.req, d.apply()); }
++        return !g_netops.empty() || g_net_asked > 0;
 +    }
 +    return !g_netops.empty() || !g_held.empty();
 +}
@@ -4936,7 +5163,7 @@ index 0000000..2cba62a
 +void net_abort(int s, int32_t result) {               // the socket is closed under its waiting calls
 +    for (size_t i = 0; i < g_netops.size();) {
 +        if (g_netops[i].sock == s) {
-+            reply(g_netops[i].req, result);
++            late_reply(g_netops[i].req, result);
 +            g_netops.erase(g_netops.begin() + (long)i);
 +        } else ++i;
 +    }
@@ -4946,8 +5173,14 @@ index 0000000..2cba62a
 +// returns what to do to the guest's memory, done under the hardware lock.
 +void update();
 +void net_async(uint32_t req, std::function<std::function<int32_t()>()> work) {
++    if (rt_deterministic()) ++g_net_asked;
 +    std::thread([req, work = std::move(work)] {
 +        auto apply = work();
++        if (rt_deterministic()) {
++            std::lock_guard<std::mutex> lk(g_net_done_mx);
++            g_net_done.push_back({req, std::move(apply)});
++            return;
++        }
 +        hw_run_locked([&] { reply(req, apply()); update(); });
 +    }).detach();
 +}
@@ -5973,7 +6206,7 @@ index c544428..f3123a7 100644
 +size_t mem_trial_end();
 +void mem_trial_forget();                              // all of memory is about to be written: writable again, at once
 diff --git a/runtime/os.cpp b/runtime/os.cpp
-index aa1274e..0694dfe 100644
+index aa1274e..9caca2b 100644
 --- a/runtime/os.cpp
 +++ b/runtime/os.cpp
 @@ -43,6 +43,7 @@
@@ -6026,7 +6259,7 @@ index aa1274e..0694dfe 100644
          if (now >= next_vi) {
              hw_vi_retrace();
              vi_period = hw_vi_field_period();
-@@ -342,6 +348,103 @@ void clock_main() {
+@@ -342,6 +348,104 @@ void clock_main() {
      }
  }
  
@@ -6051,6 +6284,7 @@ index aa1274e..0694dfe 100644
 +// back-edges) moves the clock kDetBackEdge on, so the reply comes as the loop spins
 +constexpr int64_t kDetBackEdge = 20, kDetSpinWindow = 200000, kDetMmio = 50;
 +std::atomic<bool> g_det_unpaced{false};
++std::atomic<bool> g_keep_up{false};              // rt_set_keep_up
 +bool g_trial = false;                            // a trial run (rt_trial): the clock moves, nothing comes of it
 +std::mutex g_pace_mx;
 +Clock::time_point g_pace_host;                   // the pacing's anchor: this host time is
@@ -6080,7 +6314,7 @@ index aa1274e..0694dfe 100644
 +        double line = (double)ns0 + (double)duration_cast<nanoseconds>(now - host0).count() * speed;
 +        double ahead = (double)t - line;                 // virtual ns the guest is ahead of the host
 +        if (ahead <= 0) {
-+            if (-ahead > 0.1e9 * speed) det_anchor();
++            if (-ahead > 0.1e9 * speed && !g_keep_up.load(std::memory_order_relaxed)) det_anchor();
 +            return;
 +        }
 +        auto wait = nanoseconds((int64_t)(ahead / speed));
@@ -6130,7 +6364,7 @@ index aa1274e..0694dfe 100644
  // ---- interrupt delivery -----------------------------------------------------------------------
  void deliver(PPCContext& c, int exc) {
      HostThread* self = t_self;
-@@ -389,12 +492,113 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -389,12 +493,144 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
  }  // namespace
  
  // ---- services ----------------------------------------------------------------------------------
@@ -6173,6 +6407,14 @@ index aa1274e..0694dfe 100644
 +    if (!on && g_det) det_anchor();
 +}
 +bool rt_unpaced() { return g_det_unpaced; }
++void rt_set_keep_up(bool on) { g_keep_up = on; }
++int64_t rt_behind_ns() {
++    if (!g_det || g_det_unpaced) return 0;
++    std::lock_guard<std::mutex> lk(g_pace_mx);
++    const double run = (double)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - g_pace_host).count();
++    return g_pace_ns + (int64_t)(run * g_speed.load()) - g_det_ns.load();
++}
++void rt_pass(int64_t ns) { if (g_det && ns > 0) det_step(ns); }
 +
 +// ---- a trial run (state.cpp) ----
 +// the guest's clock and what interrupts are waiting, kept over the run; the code runs on registers of its own
@@ -6208,10 +6450,33 @@ index aa1274e..0694dfe 100644
 +
 +// the time jumped (rt_advance): the guest lived it at once, nobody saw it go by
 +std::atomic<int64_t> g_jumped_ns{0};
-+int64_t rt_shown_ns() {
++std::mutex g_show_mx;
++double g_show_speed = 1;
++int64_t g_show_from = 0, g_show_base = 0;            // since the guest's time g_show_from, shown as g_show_base
++std::atomic<int64_t> g_show_ahead{0};
++bool g_show_set = false;
++int64_t shown_plain() {
 +    const int64_t at = g_det.load(std::memory_order_relaxed) ? g_det_ns.load(std::memory_order_relaxed)
 +                                                             : std::chrono::duration_cast<std::chrono::nanoseconds>(rt_now() - g_t0).count();
 +    return at - g_jumped_ns.load(std::memory_order_relaxed);
++}
++
++int64_t rt_shown_ns() {
++    const int64_t at = shown_plain();
++    std::lock_guard<std::mutex> lk(g_show_mx);
++    if (!g_show_set) return at;
++    const int64_t run = at - g_show_from;
++    return g_show_base + (g_show_speed > 0 ? (int64_t)((double)run / g_show_speed) : 0) + g_show_ahead.load();
++}
++double rt_shown_speed() { std::lock_guard<std::mutex> lk(g_show_mx); return g_show_speed; }
++void rt_show_ahead(int64_t ns) { g_show_ahead = ns; }
++void rt_show_speed(double speed) {
++    const int64_t at = shown_plain(), shown = rt_shown_ns() - g_show_ahead.load();
++    std::lock_guard<std::mutex> lk(g_show_mx);
++    g_show_set = true;
++    g_show_from = at;
++    g_show_base = shown;
++    g_show_speed = speed > 0 ? speed : 0;
 +}
 +
 +void rt_advance(std::chrono::nanoseconds by) {
@@ -6246,7 +6511,7 @@ index aa1274e..0694dfe 100644
  
  void ppc_mttb(int upper, uint32_t v) {
      uint64_t tb = os_tb_now();
-@@ -403,6 +607,7 @@ void ppc_mttb(int upper, uint32_t v) {
+@@ -403,6 +639,7 @@ void ppc_mttb(int upper, uint32_t v) {
      g_tb_offset += (int64_t)(want - tb);
      g_dec_deadline += want - tb;               // DEC counts on its own: its deadline moves along
      clock_kick();
@@ -6254,7 +6519,7 @@ index aa1274e..0694dfe 100644
  }
  
  // DEC counts down at the time base rate; the exception is taken when its
-@@ -420,6 +625,7 @@ void ppc_mtdec(uint32_t v) {
+@@ -420,6 +657,7 @@ void ppc_mtdec(uint32_t v) {
          g_dec_deadline = now + v + 1;          // DEC reaches -1 after v + 1 ticks
      }
      clock_kick();
@@ -6262,7 +6527,7 @@ index aa1274e..0694dfe 100644
      if (g_dec_armed && now >= g_dec_deadline) os_raise();
  }
  
-@@ -435,8 +641,25 @@ void os_raise() {
+@@ -435,8 +673,25 @@ void os_raise() {
  
  // Nothing but an interrupt can end the loop: wait for one (with a 1 ms
  // bound, in case a line is raised some other way), then deliver it.
@@ -6289,7 +6554,7 @@ index aa1274e..0694dfe 100644
      if (!g_ppc_pending.load(std::memory_order_relaxed) && (c.msr & MSR_EE)) {
          g_idle_waiting.store(true, std::memory_order_seq_cst);
          if (!g_ppc_pending.load(std::memory_order_seq_cst)) idle_wait();
-@@ -445,26 +668,53 @@ void ppc_idle(PPCContext& c) {
+@@ -445,26 +700,53 @@ void ppc_idle(PPCContext& c) {
      PPC_POLL(c);
  }
  
@@ -6313,18 +6578,18 @@ index aa1274e..0694dfe 100644
 +// waits for the AI's sample counter to move, with interrupts off)
 +void os_det_mmio() {
 +    if (g_det.load(std::memory_order_relaxed)) det_step(kDetMmio);
-+}
-+
+ }
+ 
+-void ppc_syscall(PPCContext&, uint32_t) {}     // the SDK's only sc flash-invalidates the icache
+-void ppc_trap(PPCContext& c, uint32_t addr) {
 +// a device's event at t: the deterministic clock's next stop may be sooner now
 +void os_event_at(std::chrono::steady_clock::time_point t) {
 +    if (!g_det.load(std::memory_order_relaxed)) return;
 +    int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t - g_t0).count();
 +    if (ns < g_det_next_ns) g_det_next_ns = ns;
 +    det_window();
- }
- 
--void ppc_syscall(PPCContext&, uint32_t) {}     // the SDK's only sc flash-invalidates the icache
--void ppc_trap(PPCContext& c, uint32_t addr) {
++}
++
 +void ppc_syscall(PPC_CTX, uint32_t) {}     // the SDK's only sc flash-invalidates the icache
 +void ppc_trap(PPC_CTX c, uint32_t addr) {
      t_ppc = &c;
@@ -6348,7 +6613,7 @@ index aa1274e..0694dfe 100644
  void os_install() {
      g_t0 = Clock::now();
  #ifdef _WIN32
-@@ -481,7 +731,125 @@ void os_install() {
+@@ -481,7 +763,125 @@ void os_install() {
      for (const char* n : {"OSReturnToMenu", "OSRestart", "OSShutdownSystem", "__OSReboot"})
          ppc_hook(n, hle_leave);
      ppc_hook("RealMode", [](PPCContext&) {});  // BAT set-up: the address space is flat already
@@ -6475,7 +6740,7 @@ index aa1274e..0694dfe 100644
  }
  
  // Where the running guest thread is: its registers' summary and call chain.
-@@ -495,6 +863,28 @@ void os_report_running(int depth) {
+@@ -495,6 +895,28 @@ void os_report_running(int depth) {
      rt_backtrace(c, stderr, depth);
  }
  
@@ -6504,6 +6769,15 @@ index aa1274e..0694dfe 100644
  // --watch: every few seconds, where the running guest thread is
  void watch_main(int seconds) {
      for (;;) {
+@@ -510,7 +932,7 @@ void watch_main(int seconds) {
+             std::lock_guard<std::mutex> ck(g_clock_mx);
+             std::fprintf(stderr, "  decrementer %s, due in %lld ticks; external pending %d\n",
+                          g_dec_armed ? "armed" : "idle", (long long)(g_dec_deadline - os_tb_now()),
+-                         (int)hw_external_pending());
++                         (int)hw_external_line());
+         }
+         for (auto& [ctx, t] : g_by_ctx) {            // the parked threads, where they wait
+             if (t == h || t->zombie) continue;
 diff --git a/runtime/ppc.h b/runtime/ppc.h
 index 99351d5..b5fd36f 100644
 --- a/runtime/ppc.h
@@ -6815,7 +7089,7 @@ index 99351d5..b5fd36f 100644
  static inline void ps_set(PPCContext& c, int d, double a, double b) { c.f[d] = rs(a); c.ps1[d] = rs(b); }
 +static inline void ps_put(PPCContext& c, int d, double a, double b) { c.f[d] = a; c.ps1[d] = b; }
 diff --git a/runtime/rt.h b/runtime/rt.h
-index 75fec5e..4960622 100644
+index 75fec5e..adbce27 100644
 --- a/runtime/rt.h
 +++ b/runtime/rt.h
 @@ -4,8 +4,12 @@
@@ -6856,7 +7130,7 @@ index 75fec5e..4960622 100644
  // ---- rso.cpp ----------------------------------------------------------------------------
  // RSO modules: the run-time address of a loaded module's code -> the virtual
  // one it was recompiled at (0 if no module is there); the module a virtual
-@@ -58,10 +73,44 @@ static inline uint64_t tb_hz() { return (uint64_t)g_bus_mhz * 250000; }
+@@ -58,10 +73,57 @@ static inline uint64_t tb_hz() { return (uint64_t)g_bus_mhz * 250000; }
  
  // ---- the OS layer (os.cpp) --------------------------------------------------------------
  void os_report_running(int depth);                // stderr: where the running guest thread is
@@ -6878,6 +7152,12 @@ index 75fec5e..4960622 100644
 +void rt_set_speed(double speed);                  // 1: real time
 +void rt_advance(std::chrono::nanoseconds by);     // the guest's clock jumps ahead: that much time has passed at once
 +int64_t rt_shown_ns();                            // the guest's time less its jumps: what was there to see, ns (a capture's clock)
++// How fast what's shown goes by against the guest's time: 0.5 is a capture in slow motion (its
++// sound goes down with it), 0 is stopped: a capture leaves that part out. rt_show_ahead moves
++// what's drawn next that much on, for more than one picture of the same frame.
++void rt_show_speed(double speed);
++double rt_shown_speed();
++void rt_show_ahead(int64_t ns);
 +// After a jump the AI is behind by the blocks that fell due. With
 +// g_ai_catch_up they are all played, one as soon as the guest has mixed the
 +// last (otherwise it starts afresh past 100 ms); hw_ai_behind says whether
@@ -6893,6 +7173,13 @@ index 75fec5e..4960622 100644
 +bool rt_deterministic();
 +void rt_set_unpaced(bool on);
 +bool rt_unpaced();
++// For a guest others play with over a network, whose clocks don't wait: with keep_up the pacing
++// never lets time go that the guest was too slow for. rt_behind_ns is how far behind the host's
++// clock it is; rt_pass has that much time go by at once, between two frames (unlike rt_advance
++// it was there to be lived through: the pacing had it coming).
++void rt_set_keep_up(bool on);
++int64_t rt_behind_ns();
++void rt_pass(int64_t ns);
 +int64_t rt_virtual_ns();                          // the virtual clock, ns since the start
 +void rt_set_virtual_ns(int64_t ns);               // a saved state's (on the guest's thread)
 +std::chrono::steady_clock::time_point rt_epoch();  // the guest clock's 0 (rt_now at the start)
@@ -6901,7 +7188,7 @@ index 75fec5e..4960622 100644
  void os_watch(int seconds);                       // report the running thread periodically
  void os_profile();                                // WIIKIT_PROFILE: sample the guest code (=render: the renderer), list the hot functions
  
-@@ -74,7 +123,36 @@ void gx_submit_pending();                         // after a burst, outside g_hw
+@@ -74,14 +136,44 @@ void gx_submit_pending();                         // after a burst, outside g_hw
  // game that reads the copy on the CPU (the renderer otherwise keeps copies
  // on the host GPU only). False if no copy was made to addr (physical).
  bool gx_copy_to_ram(uint32_t addr);
@@ -6938,7 +7225,16 @@ index 75fec5e..4960622 100644
  void hw_run_locked(const std::function<void()>& fn);   // run fn holding the hardware lock
  
  // ---- the hardware (hw.cpp) -----------------------------------------------------------
-@@ -104,8 +182,36 @@ void wpad_set_classic(bool on);
+ void hw_init();
+ void hw_vi_preset(bool pal);                        // VI as the IPL leaves it
+ bool hw_load_fonts(const char* dir);               // font_japanese.bin, font_western.bin
+-bool hw_external_pending();                        // PI cause & mask
++bool hw_external_pending();                        // PI cause & mask, what's due delivered first
++bool hw_external_line();                           // as it stands, from any thread
+ void hw_vi_retrace();                              // called at each vertical retrace
+ std::chrono::nanoseconds hw_vi_field_period();     // from the timing VI is programmed with
+ std::chrono::steady_clock::time_point hw_tick();   // timed device events; returns the next one
+@@ -104,8 +196,36 @@ void wpad_set_classic(bool on);
  void wpad_set_nunchuk(bool on);
  void wpad_set_classic_filter(WpadClassicFilter f);
  void wpad_filter_classic(int chan, ClassicState& s);  // the port's filter, if it has one
@@ -6975,7 +7271,7 @@ index 75fec5e..4960622 100644
  void ax_command_list(uint32_t addr);               // the AX micro-code: mix one frame
  uint8_t aram_read(uint32_t addr);                  // the GameCube's ARAM (hw.cpp), where its AX reads samples
  bool ax_load_coefs(const char* dir);               // dsp_coef.bin: the polyphase resampler's table
-@@ -113,6 +219,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
+@@ -113,6 +233,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
  // A block the AI DMA starts playing: frames of big-endian 16-bit stereo,
  // right then left, as the Wii's AI reads them.
  void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate);
@@ -6987,7 +7283,7 @@ index 75fec5e..4960622 100644
  
  // ---- SYSCONF (sysconf.cpp) -----------------------------------------------------------
  // Writes the NAND's /shared2/sys/SYSCONF if it has none, sets what the
-@@ -123,6 +234,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
+@@ -123,6 +248,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
  
  // ---- IOS (ios.cpp) ------------------------------------------------------------------
  void ios_init(const char* disc_root, const char* nand_root);
@@ -7001,9 +7297,26 @@ index 75fec5e..4960622 100644
  void ios_ipc_write(uint32_t reg, uint32_t v);      // 0xCD000000-0xCD00000C
  uint32_t ios_ipc_read(uint32_t reg);
  void ios_irq_flag_clear(uint32_t v);               // 0xCD000030
-@@ -131,3 +249,79 @@ uint32_t ios_irq_flags();
+@@ -130,4 +262,96 @@ void ios_irq_mask_write(uint32_t v);               // 0xCD000034
+ uint32_t ios_irq_flags();
  uint32_t ios_irq_mask();
  std::chrono::steady_clock::time_point ios_tick();  // replies now due delivered; when the next is
++// A tape of what comes from outside: every answer of the devices that aren't the disc's, the
++// console's own or the power's (the network, the network's clock, the NAND), and when in the
++// guest's time it came. Recording, the devices work as ever and each answer goes to the tape;
++// playing, none is opened or asked and the answers come from it, so a session on the network
++// runs again without one. Deterministic mode only, set before the game starts. All on the
++// guest's thread. The records are the runtime's own, in one order with whatever else the owner
++// of the tape keeps in it: the same calls come in the same order every run.
++struct RtTape {
++    bool playing = false;
++    virtual ~RtTape() = default;
++    virtual void put(const uint8_t* data, size_t size) = 0;          // recording: a record
++    virtual bool peek(const uint8_t*& data, size_t& size) = 0;       // playing: the next record on the tape, if it is one of these
++    virtual void take() = 0;                                         // it was used
++    virtual void lost(const std::string& why) = 0;                   // playing: the game asked for something else
++};
++void rt_set_tape(RtTape* tape);
  void hw_cpu_idle();                               // the processor idles: IOS replies are due at once
 +
 +// ---- video capture (video.cpp, audio.cpp) -------------------------------------------------

@@ -86,7 +86,7 @@ bool g_putting{ false }; //a held hit is going on
 double Now()
 {
 	using namespace std::chrono;
-	return duration<double>(steady_clock::now().time_since_epoch()).count();
+	return duration<double>(GameClock::now().time_since_epoch()).count();
 }
 
 template <class T> void Trim(std::deque<T>& d, double now)

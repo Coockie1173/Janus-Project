@@ -433,10 +433,10 @@ void UpdateTick()
 void NoteUpdate()
 {
 	static uint32_t frame = ~0u;
-	static std::chrono::steady_clock::time_point last;
+	static GameClock::time_point last;
 	const uint32_t now = ld32(kFrameCount);
 	if (now == frame) return;
-	const auto t = std::chrono::steady_clock::now();
+	const auto t = GameClock::now();
 	const float gap = std::chrono::duration<float>(t - last).count();
 	if (frame != ~0u && gap > 0 && gap < kUpdateLongest)
 	{

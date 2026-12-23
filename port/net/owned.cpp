@@ -139,7 +139,7 @@ std::unordered_map<uint32_t, Seen> g_seen;
 //every frame the player is looked at
 float SnapDistance(uint32_t ctrl, bool dead)
 {
-	const double now{ std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() };
+	const double now{ std::chrono::duration<double>(GameClock::now().time_since_epoch()).count() };
 	Seen& s{ g_seen[ctrl] };
 	if (dead || now - s.seen > kRespawnWindow) s.dead = now;
 	s.seen = now;
