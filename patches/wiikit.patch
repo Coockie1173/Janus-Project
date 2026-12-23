@@ -4897,10 +4897,10 @@ index 23d837a..4ffb8ac 100644
 +}
 diff --git a/runtime/ios_net.h b/runtime/ios_net.h
 new file mode 100644
-index 0000000..1a3b561
+index 0000000..e324c7e
 --- /dev/null
 +++ b/runtime/ios_net.h
-@@ -0,0 +1,910 @@
+@@ -0,0 +1,918 @@
 +// wiikit runtime — IOS's network devices, in high-level emulation. Included by
 +// ios.cpp, inside its namespace.
 +//
@@ -5136,6 +5136,14 @@ index 0000000..1a3b561
 +
 +bool net_update() {                                   // by the clock thread; true while calls wait
 +    auto now = Clock::now();
++    // deterministic, this is asked at every interrupt check of the guest's thread: thousands of times a
++    // frame, each a system call a socket. The host is asked twice as often as the clock thread would
++    // (the tape counts the turns between answers, so those without a look count as well)
++    if (rt_deterministic()) {
++        static Clock::time_point looked;
++        if (now - looked < std::chrono::microseconds(500)) return !g_netops.empty() || g_net_asked > 0;
++        looked = now;
++    }
 +    net_release(now);
 +    for (size_t i = 0; i < g_netops.size();) {
 +        NetOp& op = g_netops[i];
