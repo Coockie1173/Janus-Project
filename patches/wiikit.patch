@@ -6214,7 +6214,7 @@ index c544428..f3123a7 100644
 +size_t mem_trial_end();
 +void mem_trial_forget();                              // all of memory is about to be written: writable again, at once
 diff --git a/runtime/os.cpp b/runtime/os.cpp
-index aa1274e..9caca2b 100644
+index aa1274e..d7cdfb6 100644
 --- a/runtime/os.cpp
 +++ b/runtime/os.cpp
 @@ -43,6 +43,7 @@
@@ -6372,7 +6372,7 @@ index aa1274e..9caca2b 100644
  // ---- interrupt delivery -----------------------------------------------------------------------
  void deliver(PPCContext& c, int exc) {
      HostThread* self = t_self;
-@@ -389,12 +493,144 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -389,12 +493,148 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
  }  // namespace
  
  // ---- services ----------------------------------------------------------------------------------
@@ -6461,7 +6461,7 @@ index aa1274e..9caca2b 100644
 +std::mutex g_show_mx;
 +double g_show_speed = 1;
 +int64_t g_show_from = 0, g_show_base = 0;            // since the guest's time g_show_from, shown as g_show_base
-+std::atomic<int64_t> g_show_ahead{0};
++std::atomic<int64_t> g_picture_at{INT64_MIN};
 +bool g_show_set = false;
 +int64_t shown_plain() {
 +    const int64_t at = g_det.load(std::memory_order_relaxed) ? g_det_ns.load(std::memory_order_relaxed)
@@ -6474,12 +6474,16 @@ index aa1274e..9caca2b 100644
 +    std::lock_guard<std::mutex> lk(g_show_mx);
 +    if (!g_show_set) return at;
 +    const int64_t run = at - g_show_from;
-+    return g_show_base + (g_show_speed > 0 ? (int64_t)((double)run / g_show_speed) : 0) + g_show_ahead.load();
++    return g_show_base + (g_show_speed > 0 ? (int64_t)((double)run / g_show_speed) : 0);
 +}
 +double rt_shown_speed() { std::lock_guard<std::mutex> lk(g_show_mx); return g_show_speed; }
-+void rt_show_ahead(int64_t ns) { g_show_ahead = ns; }
++void rt_picture_at(int64_t ns) { g_picture_at = ns; }
++int64_t rt_picture_ns() {
++    const int64_t at = g_picture_at.load();
++    return at != INT64_MIN ? at : rt_shown_ns();
++}
 +void rt_show_speed(double speed) {
-+    const int64_t at = shown_plain(), shown = rt_shown_ns() - g_show_ahead.load();
++    const int64_t at = shown_plain(), shown = rt_shown_ns();
 +    std::lock_guard<std::mutex> lk(g_show_mx);
 +    g_show_set = true;
 +    g_show_from = at;
@@ -6519,7 +6523,7 @@ index aa1274e..9caca2b 100644
  
  void ppc_mttb(int upper, uint32_t v) {
      uint64_t tb = os_tb_now();
-@@ -403,6 +639,7 @@ void ppc_mttb(int upper, uint32_t v) {
+@@ -403,6 +643,7 @@ void ppc_mttb(int upper, uint32_t v) {
      g_tb_offset += (int64_t)(want - tb);
      g_dec_deadline += want - tb;               // DEC counts on its own: its deadline moves along
      clock_kick();
@@ -6527,7 +6531,7 @@ index aa1274e..9caca2b 100644
  }
  
  // DEC counts down at the time base rate; the exception is taken when its
-@@ -420,6 +657,7 @@ void ppc_mtdec(uint32_t v) {
+@@ -420,6 +661,7 @@ void ppc_mtdec(uint32_t v) {
          g_dec_deadline = now + v + 1;          // DEC reaches -1 after v + 1 ticks
      }
      clock_kick();
@@ -6535,7 +6539,7 @@ index aa1274e..9caca2b 100644
      if (g_dec_armed && now >= g_dec_deadline) os_raise();
  }
  
-@@ -435,8 +673,25 @@ void os_raise() {
+@@ -435,8 +677,25 @@ void os_raise() {
  
  // Nothing but an interrupt can end the loop: wait for one (with a 1 ms
  // bound, in case a line is raised some other way), then deliver it.
@@ -6562,7 +6566,7 @@ index aa1274e..9caca2b 100644
      if (!g_ppc_pending.load(std::memory_order_relaxed) && (c.msr & MSR_EE)) {
          g_idle_waiting.store(true, std::memory_order_seq_cst);
          if (!g_ppc_pending.load(std::memory_order_seq_cst)) idle_wait();
-@@ -445,26 +700,53 @@ void ppc_idle(PPCContext& c) {
+@@ -445,26 +704,53 @@ void ppc_idle(PPCContext& c) {
      PPC_POLL(c);
  }
  
@@ -6621,7 +6625,7 @@ index aa1274e..9caca2b 100644
  void os_install() {
      g_t0 = Clock::now();
  #ifdef _WIN32
-@@ -481,7 +763,125 @@ void os_install() {
+@@ -481,7 +767,125 @@ void os_install() {
      for (const char* n : {"OSReturnToMenu", "OSRestart", "OSShutdownSystem", "__OSReboot"})
          ppc_hook(n, hle_leave);
      ppc_hook("RealMode", [](PPCContext&) {});  // BAT set-up: the address space is flat already
@@ -6748,7 +6752,7 @@ index aa1274e..9caca2b 100644
  }
  
  // Where the running guest thread is: its registers' summary and call chain.
-@@ -495,6 +895,28 @@ void os_report_running(int depth) {
+@@ -495,6 +899,28 @@ void os_report_running(int depth) {
      rt_backtrace(c, stderr, depth);
  }
  
@@ -6777,7 +6781,7 @@ index aa1274e..9caca2b 100644
  // --watch: every few seconds, where the running guest thread is
  void watch_main(int seconds) {
      for (;;) {
-@@ -510,7 +932,7 @@ void watch_main(int seconds) {
+@@ -510,7 +936,7 @@ void watch_main(int seconds) {
              std::lock_guard<std::mutex> ck(g_clock_mx);
              std::fprintf(stderr, "  decrementer %s, due in %lld ticks; external pending %d\n",
                           g_dec_armed ? "armed" : "idle", (long long)(g_dec_deadline - os_tb_now()),
@@ -7097,7 +7101,7 @@ index 99351d5..b5fd36f 100644
  static inline void ps_set(PPCContext& c, int d, double a, double b) { c.f[d] = rs(a); c.ps1[d] = rs(b); }
 +static inline void ps_put(PPCContext& c, int d, double a, double b) { c.f[d] = a; c.ps1[d] = b; }
 diff --git a/runtime/rt.h b/runtime/rt.h
-index 75fec5e..adbce27 100644
+index 75fec5e..b6afb91 100644
 --- a/runtime/rt.h
 +++ b/runtime/rt.h
 @@ -4,8 +4,12 @@
@@ -7138,7 +7142,7 @@ index 75fec5e..adbce27 100644
  // ---- rso.cpp ----------------------------------------------------------------------------
  // RSO modules: the run-time address of a loaded module's code -> the virtual
  // one it was recompiled at (0 if no module is there); the module a virtual
-@@ -58,10 +73,57 @@ static inline uint64_t tb_hz() { return (uint64_t)g_bus_mhz * 250000; }
+@@ -58,10 +73,59 @@ static inline uint64_t tb_hz() { return (uint64_t)g_bus_mhz * 250000; }
  
  // ---- the OS layer (os.cpp) --------------------------------------------------------------
  void os_report_running(int depth);                // stderr: where the running guest thread is
@@ -7161,11 +7165,13 @@ index 75fec5e..adbce27 100644
 +void rt_advance(std::chrono::nanoseconds by);     // the guest's clock jumps ahead: that much time has passed at once
 +int64_t rt_shown_ns();                            // the guest's time less its jumps: what was there to see, ns (a capture's clock)
 +// How fast what's shown goes by against the guest's time: 0.5 is a capture in slow motion (its
-+// sound goes down with it), 0 is stopped: a capture leaves that part out. rt_show_ahead moves
-+// what's drawn next that much on, for more than one picture of the same frame.
++// sound goes down with it), 0 is stopped: a capture leaves that part out. rt_picture_at gives
++// what's drawn from now its own place on that clock (INT64_MIN: the clock's again), for more than one
++// picture of the same frame: the time drawing them takes isn't in it, and the sound isn't moved.
 +void rt_show_speed(double speed);
 +double rt_shown_speed();
-+void rt_show_ahead(int64_t ns);
++void rt_picture_at(int64_t ns);
++int64_t rt_picture_ns();                          // where a picture handed over now goes
 +// After a jump the AI is behind by the blocks that fell due. With
 +// g_ai_catch_up they are all played, one as soon as the guest has mixed the
 +// last (otherwise it starts afresh past 100 ms); hw_ai_behind says whether
@@ -7196,7 +7202,7 @@ index 75fec5e..adbce27 100644
  void os_watch(int seconds);                       // report the running thread periodically
  void os_profile();                                // WIIKIT_PROFILE: sample the guest code (=render: the renderer), list the hot functions
  
-@@ -74,14 +136,44 @@ void gx_submit_pending();                         // after a burst, outside g_hw
+@@ -74,14 +138,44 @@ void gx_submit_pending();                         // after a burst, outside g_hw
  // game that reads the copy on the CPU (the renderer otherwise keeps copies
  // on the host GPU only). False if no copy was made to addr (physical).
  bool gx_copy_to_ram(uint32_t addr);
@@ -7242,7 +7248,7 @@ index 75fec5e..adbce27 100644
  void hw_vi_retrace();                              // called at each vertical retrace
  std::chrono::nanoseconds hw_vi_field_period();     // from the timing VI is programmed with
  std::chrono::steady_clock::time_point hw_tick();   // timed device events; returns the next one
-@@ -104,8 +196,36 @@ void wpad_set_classic(bool on);
+@@ -104,8 +198,36 @@ void wpad_set_classic(bool on);
  void wpad_set_nunchuk(bool on);
  void wpad_set_classic_filter(WpadClassicFilter f);
  void wpad_filter_classic(int chan, ClassicState& s);  // the port's filter, if it has one
@@ -7279,7 +7285,7 @@ index 75fec5e..adbce27 100644
  void ax_command_list(uint32_t addr);               // the AX micro-code: mix one frame
  uint8_t aram_read(uint32_t addr);                  // the GameCube's ARAM (hw.cpp), where its AX reads samples
  bool ax_load_coefs(const char* dir);               // dsp_coef.bin: the polyphase resampler's table
-@@ -113,6 +233,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
+@@ -113,6 +235,11 @@ void audio_init(bool enabled);                     // the host's audio device (S
  // A block the AI DMA starts playing: frames of big-endian 16-bit stereo,
  // right then left, as the Wii's AI reads them.
  void audio_play(const uint8_t* be_rl, uint32_t frames, uint32_t rate);
@@ -7291,7 +7297,7 @@ index 75fec5e..adbce27 100644
  
  // ---- SYSCONF (sysconf.cpp) -----------------------------------------------------------
  // Writes the NAND's /shared2/sys/SYSCONF if it has none, sets what the
-@@ -123,6 +248,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
+@@ -123,6 +250,13 @@ extern bool g_sysconf_eurgb60;                     // IPL.E60, after sysconf_pre
  
  // ---- IOS (ios.cpp) ------------------------------------------------------------------
  void ios_init(const char* disc_root, const char* nand_root);
@@ -7305,7 +7311,7 @@ index 75fec5e..adbce27 100644
  void ios_ipc_write(uint32_t reg, uint32_t v);      // 0xCD000000-0xCD00000C
  uint32_t ios_ipc_read(uint32_t reg);
  void ios_irq_flag_clear(uint32_t v);               // 0xCD000030
-@@ -130,4 +262,96 @@ void ios_irq_mask_write(uint32_t v);               // 0xCD000034
+@@ -130,4 +264,96 @@ void ios_irq_mask_write(uint32_t v);               // 0xCD000034
  uint32_t ios_irq_flags();
  uint32_t ios_irq_mask();
  std::chrono::steady_clock::time_point ios_tick();  // replies now due delivered; when the next is
@@ -7728,7 +7734,7 @@ index 0000000..69fa488
 +    return true;
 +}
 diff --git a/runtime/video.cpp b/runtime/video.cpp
-index 5726093..ff2d7f9 100644
+index 5726093..24ddd21 100644
 --- a/runtime/video.cpp
 +++ b/runtime/video.cpp
 @@ -30,6 +30,8 @@
@@ -10213,7 +10219,7 @@ index 5726093..ff2d7f9 100644
      if (!ok) return false;
 -    q.push_back(Chunk{std::move(rec), frames});
 +    if (stopped) { rec.clear(); return true; }
-+    q.push_back(Chunk{std::move(rec), frames, false, 0, rt_shown_ns()});
++    q.push_back(Chunk{std::move(rec), frames, false, 0, rt_picture_ns()});
      q_frames += frames;
      // a buffer the renderer is done with, capacity and pages kept: fresh
      // allocations of megabytes a frame cost page faults and copies as they grow
@@ -10570,18 +10576,19 @@ index 5726093..ff2d7f9 100644
          for (int k = 0; k < 16; ++k) {
              Chunk c;
              {
-@@ -1608,7 +3406,10 @@ void video_run(const char* title) {
+@@ -1608,7 +3406,11 @@ void video_run(const char* title) {
              }
              if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
              auto te = Clock::now();
 +            ++perf_chunks;
 +            perf_bytes += c.data.size();
              exec(c.data);
-+            if (c.at != INT64_MIN) cap::shown_at = c.at;
++            // a whole frame's only: a present between a frame's records would put the one before in its place
++            if (c.at != INT64_MIN && c.frames > 0) cap::shown_at = c.at;
              if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
              {
                  std::lock_guard<std::mutex> lk(qmx);
-@@ -1619,15 +3420,98 @@ void video_run(const char* title) {
+@@ -1619,15 +3421,98 @@ void video_run(const char* title) {
              q_space.notify_all();
              busy = true;
              if (retraces.load() != seen) break;
