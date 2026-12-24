@@ -468,6 +468,7 @@ int HostTraceThing(uint32_t item, const float* from, const float* to) { return g
 uint32_t HostEdges(const float* at, float radius, GeEdge* out, uint32_t max) { return g_pBoundary ? level_edges(*g_pBoundary, at, radius, out, max) : 0; }
 uint32_t HostThings(GeThing* out, uint32_t max) { return level_things(out, max); }
 void HostTurnDrawnView(float yaw, float pitch) { view_turn(yaw, pitch); }
+void HostSetDrawnCamera(const float* eye, const float* look, float fov, float roll, int body) { view_camera(eye, look, fov, roll, body != 0); }
 int HostHead(uint32_t item, float* at, float* radius) { return g_pBoundary && person_head(*g_pBoundary, item, at, radius) ? 1 : 0; }
 static_assert(sizeof(GeMeshVertex) == sizeof(CollisionVertex));
 uint32_t HostLevelMesh(const GeMeshVertex** out)
@@ -526,6 +527,7 @@ const GeTasHost kHost{
 	HostGameFile,
 	HostHead,
 	HostTurnDrawnView,
+	HostSetDrawnCamera,
 };
 
 void Shutdown()

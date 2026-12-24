@@ -17,6 +17,10 @@
 //picture, both steps of it, is a trial (rt_trial), every byte of it put back, and the game's own comes after it with
 //the GP muted: it plays the same to the byte
 //
+//or drawn from anywhere else in the level (view_camera): the same trial with another eye, look-at point and way up in
+//the player's camera, the angle in the viewport's +0x32C (degrees), no hud, and the player's body in the picture: the
+//controller's +0xC7D (first person, thirdperson.cpp) cleared for it, fn_8012FA50 shows the body for the arms then
+//
 //GE_VIEWTURN=YAW,PITCH (degrees) turns it all the time
 #include "tas/tas.h"
 #include "cheats/cheats.h"
@@ -31,11 +35,13 @@ namespace ge
 {
 namespace
 {
+const uint32_t kViewFov = 0x32C, kCameraEye = 0x730, kFirstPerson = 0xC7D;
 const uint32_t kViewItem = 0x334, kItemCamera = 0x154, kItemYaw = 0xDC, kItemMatrix = 0x98, kRadarYaw = 0x238;
 const uint32_t kClip = 0x80642160; //the world to the picture, 4x4, as the camera set last has it (fn_80010DD0 goes by it)
 const uint32_t kCameraLook = 0x720, kCameraObject = 0x694, kObjectEye = 0x18, kObjectLook = 0x28, kObjectUp = 0x38;
 const float kPitchMost = 1.5f; //radians: the turned view never goes over the top
 
+const uint32_t kLevelNow = 0x805D1804; //the level being played
 const uint32_t kPlayerSlot = 0x80108C10, kSlotItem = 0x3C; //(controller) -> their slot, as the marks and the radar get it
 const uint32_t kEngine = 0x806EC294; //the object ge_frame_tick asks how things stand
 const uint32_t kEngineRuns = 0x74, kBeforeDraw = 0x802B05E0, kFrameDraw = 0x802BBE70; //the byte set while a level's played, and the two it calls after ge_frame_queue then
@@ -49,6 +55,12 @@ bool g_muted = false; //the game's own is, behind it
 struct V3 { float x, y, z; };
 V3 Load3(uint32_t a) { return {ldf(a), ldf(a + 4), ldf(a + 8)}; }
 void Store3(uint32_t a, V3 v) { stf(a, v.x); stf(a + 4, v.y); stf(a + 8, v.z); }
+struct DrawnCamera
+{
+	bool on = false, body = true;
+	V3 eye{}, look{};
+	float fov = 55, roll = 0;
+} g_camera; //the game's thread only
 V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 V3 operator*(V3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
@@ -87,6 +99,24 @@ private:
 	V3 m_Was[3]{};
 };
 
+//the player's camera somewhere else. nothing puts it back: the trial does
+void PlaceCamera(uint32_t view, uint32_t camera)
+{
+	const uint32_t object = ld32(camera + kCameraObject);
+	if (!guest_ptr(object)) return;
+	const V3 way = g_camera.look - g_camera.eye;
+	const float length = std::sqrt(Dot(way, way)), flat = std::hypot(way.x, way.z);
+	if (!(length > 1e-4f)) return;
+	const V3 f = way * (1 / length), side = flat > 1e-4f ? V3{-way.z / flat, 0, way.x / flat} : V3{1, 0, 0};
+	const V3 up = Cross(side, f) * std::cos(g_camera.roll) + side * std::sin(g_camera.roll);
+	Store3(camera + kCameraEye, g_camera.eye);
+	Store3(camera + kCameraLook, g_camera.look);
+	Store3(object + kObjectEye, g_camera.eye);
+	Store3(object + kObjectLook, g_camera.look);
+	Store3(object + kObjectUp, up);
+	stf(view + kViewFov, g_camera.fov);
+}
+
 //waits for the GP's interrupt, there are none in a trial. what it's given is drawn in order all the same
 void DrawDone(PPCContext& c)
 {
@@ -99,6 +129,12 @@ void ViewDraw(PPCContext& c)
 	if (!g_turning) { orig_view_draw(c); return; }
 	const uint32_t item = ld32(c.r[3] + kViewItem), camera = guest_ptr(item) ? ld32(item + kItemCamera) : 0;
 	if (!guest_ptr(camera)) { orig_view_draw(c); return; }
+	if (g_camera.on)
+	{
+		PlaceCamera(c.r[3], camera);
+		orig_view_draw(c);
+		return;
+	}
 	TurnedView turned(ld32(camera + kCameraObject), camera);
 	orig_view_draw(c);
 	for (uint32_t i = 0; i < 16; ++i) g_clip[i] = ld32(kClip + i * 4);
@@ -108,7 +144,7 @@ void ViewDraw(PPCContext& c)
 //that one goes, and it's the one the hud asks
 uint32_t TurnedItem(const PPCContext& c)
 {
-	const uint32_t ctrl = g_turning && !third_person() ? local_controller() : 0;
+	const uint32_t ctrl = g_turning && !g_camera.on && !third_person() ? local_controller() : 0;
 	if (!ctrl) return 0;
 	PPCContext t = c;
 	t.r[3] = ctrl;
@@ -153,14 +189,25 @@ void MarkPlace(PPCContext& c)
 	for (uint32_t i = 0; i < 3; ++i) Store3(item + kItemMatrix + i * 0x10, was[i]);
 }
 
+//whose body it is. climbing, the local controller isn't updated and there's none: the one there was in this level
+uint32_t BodyController()
+{
+	static uint32_t was = 0, level = 0;
+	const uint32_t now = local_controller();
+	if (now) was = now, level = ld32(kLevelNow);
+	else if (level != ld32(kLevelNow) || !guest_ptr(was) || !guest_ptr(ld32(was + 4))) was = 0;
+	return was;
+}
+
 //what's to be drawn put down. turned, the whole picture is made here first, as ge_frame_tick goes on to
 void FrameQueue(PPCContext& c)
 {
 	const uint32_t engine = ld32(kEngine);
-	if ((g_yaw != 0 || g_pitch != 0) && !g_gx_skip_frames && guest_ptr(engine) && ld8(engine + kEngineRuns))
+	if ((g_camera.on || g_yaw != 0 || g_pitch != 0) && !g_gx_skip_frames && guest_ptr(engine) && ld8(engine + kEngineRuns))
 	{
 		g_muted = rt_trial(c, [](PPCContext& t) {
 			g_turning = true;
+			if (const uint32_t ctrl = g_camera.on && g_camera.body ? BodyController() : 0) st8(ctrl + kFirstPerson, 0);
 			orig_frame_queue(t);
 			ppc_call_indirect(t, kBeforeDraw);
 			t.r[3] = 0;
@@ -174,6 +221,7 @@ void FrameQueue(PPCContext& c)
 } //namespace
 
 bool view_turning() { return g_turning; }
+bool view_from_camera() { return g_turning && g_camera.on; }
 bool view_muted() { return g_muted; }
 void view_frame_drawn()
 {
@@ -186,6 +234,15 @@ void view_turn(float yaw, float pitch)
 {
 	g_yaw = std::isfinite(yaw) ? yaw : 0;
 	g_pitch = std::isfinite(pitch) ? pitch : 0;
+}
+
+void view_camera(const float* eye, const float* look, float fov, float roll, bool body)
+{
+	g_camera.on = false;
+	if (!eye || !look) return;
+	const V3 e{eye[0], eye[1], eye[2]}, l{look[0], look[1], look[2]};
+	if (!std::isfinite(e.x + e.y + e.z + l.x + l.y + l.z + fov + roll)) return;
+	g_camera = {true, body, e, l, std::clamp(fov, 2.0f, 150.0f), roll};
 }
 
 void install_view()

@@ -37,6 +37,8 @@ int tas_own_window(); //the library's own windows opened, closed and drawn (ever
 //view.cpp: the player's view drawn turned from where they look (radians, the yaw to the right, the pitch down), the picture's only
 void install_view();
 void view_turn(float yaw, float pitch); //from the next draw on, 0 0 as they look
+void view_camera(const float* eye, const float* look, float fov, float roll, bool body); //the picture from there instead, eye null: the player's again
+bool view_from_camera(); //the picture being made is one of those: no hud in it
 bool view_turning(); //a turned picture is being made (rt_trial: it can't wait for anything)
 bool view_muted(); //the game's own draw behind a turned one: what it looks through isn't the picture's
 void view_frame_drawn(); //ge_frame_draw is done

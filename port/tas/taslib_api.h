@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 16
+#define GE_TAS_API_VERSION 17
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -235,6 +235,11 @@ typedef struct GeTasHost
 	//api 16: the local player's view drawn turned from where they look (radians, the yaw to the right, the pitch down), until
 	//the next call: the picture only, the game itself goes on with the real one. 0 0 as they look
 	void (*TurnDrawnView)(float yaw, float pitch);
+
+	//api 17: the picture drawn from anywhere in the level until the next call (eye and look three floats each, the world's; fov
+	//degrees from the picture's lower edge to its upper one, roll radians), without the hud. body 1: the player's own body is
+	//in it, 0: their arms, as in first person. the picture only, like TurnDrawnView, which it goes before. eye null: the player's view
+	void (*SetDrawnCamera)(const float* eye, const float* look, float fov, float roll, int body);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

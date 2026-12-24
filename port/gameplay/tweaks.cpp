@@ -61,6 +61,7 @@
 //GE_NO_TUTORIALS=1 no tutorial boxes
 //GE_TRACE=1 log every tutorial that is asked for
 #include "ge.h"
+#include "tas/tas.h"
 #include <atomic>
 #include <cstdlib>
 #include <chrono>
@@ -173,6 +174,13 @@ void HudDraw(PPCContext& c)
 void HudUpdate(PPCContext& c)
 {
 	uint32_t hud = c.r[3];
+	if (view_from_camera()) //none in it, whatever's up. the hud's own next draw is as it was before this one
+	{
+		g_hud_hidden = true;
+		HudDraw(c);
+		g_hud_hidden = false;
+		return;
+	}
 	if (g_hud || !guest_ptr(hud) || ld8(hud + kHudTutorialUp) || cutscene_input_waiting())
 	{
 		g_hud_was_hidden = false;
@@ -230,12 +238,12 @@ bool TimerAnchor(float win_w, float win_h, float& right_x, float& top_y)
 
 void WaypointsDraw(PPCContext& c)
 {
-	if (g_hud || !g_hud_was_hidden) orig_waypoints_draw(c);
+	if (!view_from_camera() && (g_hud || !g_hud_was_hidden)) orig_waypoints_draw(c);
 }
 
 void NamesDraw(PPCContext& c)
 {
-	if (g_hud || !g_hud_was_hidden) orig_names_draw(c);
+	if (!view_from_camera() && (g_hud || !g_hud_was_hidden)) orig_names_draw(c);
 }
 
 //(front end, pad) -> the pad pressed select
