@@ -7,6 +7,8 @@
 //one after it, doing what the cave does
 //a part of the patch is done only when its branch and every word of its cave are the patch's
 //as we know it (a hash of the cave): a later revision of a part is left out and logged
+//with the server's manifest (manifest.cpp) saying it's the one we know all of it is done, wherever its
+//caves went, and without it none
 #include "ge.h"
 #include <cstdio>
 #include <iterator>
@@ -136,6 +138,7 @@ struct Part
 //the name's cave holds its UTF-16BE text at 80005634, given for the hash 43FFFF03 (the vote's
 //row for it, 80583910, is data: the patch's write is made, net.cpp)
 const uint32_t kNameHash = 0x43FFFF03, kNameText = 0x80005634;
+const char kName[] = "Mr. White's Estate";
 
 const Part kParts[]{
 	{ "Conflict roster", 0x8023CF5C, 0x4BDC8858, { { 0x800057B4, 0x80005838 } }, 0xAAC2E0E6, { { 0x8023CF5C, Roster } } },
@@ -174,7 +177,7 @@ bool InCaves(const Part& p, uint32_t at)
 
 } //namespace
 
-void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
+void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes, PatchState state)
 {
 	std::string on, off;
 	for (size_t i = 0; i < std::size(kParts); ++i)
@@ -196,10 +199,13 @@ void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
 		for (const auto& [where, word] : pokes)
 			if (where == p.hook) hooked = word == p.hookWord;
 		const bool any = hooked || missing == 0;
-		g_on[i] = hooked && missing == 0 && hash == p.hash;
+		g_on[i] = state == PatchState::On || (state == PatchState::Words && hooked && missing == 0 && hash == p.hash);
 		if (g_on[i]) on += std::string(on.empty() ? "" : ", ") + p.name;
-		else if (any) off += std::string(off.empty() ? "" : ", ") + p.name;
+		else if (any && state == PatchState::Words) off += std::string(off.empty() ? "" : ", ") + p.name;
 	}
+	//its name's text, when this patch file didn't bring it: ours where nothing is, else the vote's row has the donor's
+	if (state == PatchState::On && ld32(kNameText) == 0)
+		for (uint32_t i = 0; i < sizeof kName; ++i) st16(kNameText + i * 2, (uint8_t)kName[i]);
 	for (const Part& p : kParts)
 		for (const Site& s : p.sites)
 			if (s.fn) ppc_site(s.at, nullptr);

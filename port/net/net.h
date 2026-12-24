@@ -1,6 +1,7 @@
 //online: the hosts file, the server's live patch, client-owned players
 #pragma once
 #include "guest.h"
+#include "manifest.h"
 #include <utility>
 #include <vector>
 
@@ -26,13 +27,13 @@ void net_write_number(PPCContext& c, uint32_t stream, uint32_t value, uint32_t m
 uint32_t net_read_number(PPCContext& c, uint32_t stream, uint32_t most, uint32_t otherwise); //and back, otherwise when it can't be read
 
 //estate.cpp
-void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes); //the server's live patch's (address, word) pokes: Mr. White's Estate's parts we know get their sites
+void estate_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes, PatchState state); //the server's live patch's (address, word) pokes: Mr. White's Estate's parts we know get their sites (all of them when the manifest has it)
 bool estate_poke(uint32_t at); //a poke into code done by estate.cpp
 uint32_t estate_text(uint32_t hash); //its name's text, 0 for another hash
 uint32_t estate_conflict_row(uint32_t& text); //Estate's level and its name's hash when the patch adds it to Conflict, 0 otherwise
 
 //outpost.cpp
-void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes); //Outpost's Team Conflict spawns, when the patch has them as we know them, get their sites
+void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes, PatchState state); //Outpost's Team Conflict spawns, when the patch (or its manifest) has them as we know them, get their sites
 bool outpost_poke(uint32_t at); //a poke done by outpost.cpp
 bool outpost_data(uint32_t at); //one of its table's or records' words: made, it is read from there
 

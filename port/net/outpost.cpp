@@ -67,7 +67,7 @@ bool In(const Range& r, uint32_t at) { return at >= r.from && at < r.to; }
 
 } //namespace
 
-void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
+void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes, PatchState state)
 {
 	//the last poke of an address counts, as in memory
 	auto word = [&](uint32_t at, bool& found)
@@ -92,14 +92,28 @@ void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
 			for (int k = 24; k >= 0; k -= 8) hash = (hash ^ (w >> k & 0xFF)) * 0x01000193u;
 		}
 	const bool was = g_on;
-	g_on = hooked && missing == 0 && hash == kCodeHash;
+	g_on = state == PatchState::Words && hooked && missing == 0 && hash == kCodeHash;
 	g_data.clear();
+	if (state == PatchState::On)
+	{
+		//the manifest says it's the one we know: its table has to be where we read it, in these pokes
+		//or in memory from the ones before
+		bool table = false;
+		for (uint32_t i = 0; i < kTableSize && !table; ++i)
+		{
+			const uint32_t poked = word(kTable + i * 4, found);
+			table = (found ? poked : ld32(kTable + i * 4)) != 0;
+		}
+		g_on = table;
+		if (!table) rt_log("goldeneye: Outpost's Team Conflict spawns are in the server's manifest, but not their table at %08X: left out", kTable);
+	}
 	if (g_on)
 	{
 		g_data.push_back({ kTable, kTable + kTableSize * 4 });
 		for (uint32_t i = 0; i < kTableSize; ++i)
 		{
-			const uint32_t entry = word(kTable + i * 4, found);
+			uint32_t entry = word(kTable + i * 4, found);
+			if (!found) entry = ld32(kTable + i * 4);
 			if (entry >= kZeros.from && entry + kRecordSize <= kZeros.to) g_data.push_back({ entry, entry + kRecordSize });
 			else if (entry) rt_log("goldeneye: Outpost's Team Conflict spawns: record %u at %08X is outside the .init's zeros, left as it is", i + 1, entry);
 		}
@@ -114,7 +128,7 @@ void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes)
 		g_on = false;
 	}
 	if (g_on && !was) rt_log("goldeneye: the server's live patch has Outpost's Team Conflict spawns: done here");
-	else if (!g_on && any) rt_log("goldeneye: Outpost's Team Conflict spawns not as we know them (hash %08X, %u words missing), left out", hash, missing);
+	else if (!g_on && any && state == PatchState::Words) rt_log("goldeneye: Outpost's Team Conflict spawns not as we know them (hash %08X, %u words missing), left out", hash, missing);
 }
 
 bool outpost_poke(uint32_t at)

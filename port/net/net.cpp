@@ -33,8 +33,11 @@ namespace ge {
 //  online menu's rows is data and made, its code is known by its cave's first word and its hooks
 //- a write of the word the code already has changes nothing (a patch's undoing of an older one)
 //- the rest (unknown code, the heap, anywhere else) is left out and logged
+//which of those parts are in it the server says itself, in patch_manifest.json (manifest.cpp), asked
+//for once the last of the patch's files is here. until it comes, and from a server without one, they're
+//known by their words
 //GE_PATCH_GAME_VERSION=hex takes patches of that game version (the local server's TEST ones),
-//GE_PATCH_FILE=a .bin is applied in place of what the server sent
+//GE_PATCH_FILE=a .bin is applied in place of what the server sent (its manifest isn't asked for then)
 namespace
 {
 
@@ -129,7 +132,7 @@ const uint32_t kChainMark = 0x47454348, kChainWords = 12; //the table's size bef
 const uint32_t kNameToken = 0x806EBD48; //what stands for <name>, a pointer to "US0R" (0 before a login)
 const uint32_t kChainName = 0x800048DC; //where the console's hook makes its own, "US0R_2"
 const uint32_t kConnected = 0x805D95B5, kTaskQueue = 0x805DDA8C, kTaskClass = 0x8057D570, kTaskName = 0x8057B2D0;
-const uint32_t kTaskSize = 0x3C, kTaskKind = 0x23;
+const uint32_t kTaskSize = 0x3C, kTaskKind = 0x23, kTaskState = 0x14, kTaskDone = 3;
 const uint32_t kAlloc = 0x802A4A90, kCopyString = 0x803748E0, kQueueTask = 0x801FCC60;
 
 using Pokes = std::vector<std::pair<uint32_t, uint32_t>>;
@@ -173,21 +176,16 @@ void ChainNameBack()
 	g_chain.name = 0;
 }
 
-//the same task the game made for the first file, for the next one
-void AskForNext(PPCContext& c, uint32_t index)
+//the same task the game made for the first file, for another one: 0 when it can't be made
+uint32_t QueuePatchTask(PPCContext& c)
 {
 	static const PPCFunc alloc = ppc_lookup(kAlloc), copy = ppc_lookup(kCopyString), queue = ppc_lookup(kQueueTask);
-	const uint32_t name = ld32(kNameToken);
-	if (!alloc || !copy || !queue || !guest_ptr(name) || !ld8(kConnected))
-	{
-		rt_log("goldeneye: the live patch's file %u can't be asked for", index);
-		return;
-	}
+	if (!alloc || !copy || !queue || !ld8(kConnected)) return 0;
 	PPCContext call{ c };
 	call.r[3] = kTaskSize;
 	alloc(call);
 	const uint32_t task = call.r[3];
-	if (!guest_ptr(task)) return;
+	if (!guest_ptr(task)) return 0;
 	for (uint32_t i = 0; i < kTaskSize; i += 4) st32(task + i, 0);
 	st32(task, kTaskClass);
 	st32(task + 0x8, ~0u);
@@ -197,24 +195,131 @@ void AskForNext(PPCContext& c, uint32_t index)
 	call.r[3] = task + 4;
 	call.r[4] = kTaskName;
 	copy(call);
-	for (uint32_t i = 0; i < 4; ++i) st8(kChainName + i, ld8(name + i));
-	char number[8]{};
-	std::snprintf(number, sizeof number, "_%u", index);
-	for (uint32_t i = 0; i < sizeof number; ++i) st8(kChainName + 4 + i, (uint8_t)number[i]);
-	g_chain.name = name;
-	st32(kNameToken, kChainName);
-	g_chain.next = index;
 	call = c;
 	call.r[3] = kTaskQueue;
 	call.r[4] = task;
 	call.r[5] = ~0u;
 	queue(call);
+	return task;
+}
+
+void AskForNext(PPCContext& c, uint32_t index)
+{
+	const uint32_t name = ld32(kNameToken);
+	if (guest_ptr(name))
+	{
+		for (uint32_t i = 0; i < 4; ++i) st8(kChainName + i, ld8(name + i));
+		char number[8]{};
+		std::snprintf(number, sizeof number, "_%u", index);
+		for (uint32_t i = 0; i < sizeof number; ++i) st8(kChainName + 4 + i, (uint8_t)number[i]);
+		g_chain.name = name;
+		st32(kNameToken, kChainName);
+		g_chain.next = index;
+		if (QueuePatchTask(c)) return;
+		ChainNameBack();
+		g_chain.next = 0;
+	}
+	rt_log("goldeneye: the live patch's file %u can't be asked for", index);
+}
+
+//the manifest is asked for with that task too, under its own name. the task gives a file that came to
+//_APPLYING_PATCH_, and is just done when there's none: seen by its state after its step
+const char kManifestName[] = "patch_manifest.json";
+const uint32_t kPatchNameSite = 0x8021EE3C; //the task's file name is in r5
+const uint32_t kStrictNat = 0x806EBC1C; //ShowNATOnConnect: a finished patch task has a wait after it by this, the patch's own had it
+struct ManifestAsked
+{
+	uint32_t task{ 0 }; //the task that gets it, 0 when none does
+	bool running{ false }; //its step is, now
+	uint32_t game{ 0 }, version{ 0 }; //the patch's it's about
+	Pokes pokes;
+};
+ManifestAsked g_manifest;
+PPCFunc orig_patch_task{ nullptr };
+
+void ManifestFileName(PPCContext& c)
+{
+	if (!g_manifest.running) return;
+	for (uint32_t i = 0; i < sizeof kManifestName; ++i) st8(kChainName + i, (uint8_t)kManifestName[i]);
+	c.r[5] = kChainName;
+}
+
+void PatchTask(PPCContext& c)
+{
+	const uint32_t task = c.r[3];
+	if (!g_manifest.task || task != g_manifest.task)
+	{
+		orig_patch_task(c);
+		return;
+	}
+	const uint32_t nat = ld32(kStrictNat);
+	st32(kStrictNat, 0);
+	g_manifest.running = true;
+	orig_patch_task(c);
+	g_manifest.running = false;
+	st32(kStrictNat, nat);
+	if (g_manifest.task != task || ld32(task + kTaskState) != kTaskDone) return;
+	rt_log("goldeneye: the server has no patch manifest: the live patch's parts are known by their words");
+	g_manifest = {};
+}
+
+void ApplyPokes(const Pokes& all, size_t done, uint32_t game, uint32_t version, const PatchFeatures& features);
+
+void AskForManifest(PPCContext& c, const Pokes& all, uint32_t game, uint32_t version)
+{
+	g_manifest = {};
+	if (!orig_patch_task || std::getenv("GE_PATCH_FILE")) return;
+	g_manifest.task = QueuePatchTask(c);
+	if (!g_manifest.task)
+	{
+		rt_log("goldeneye: the server's patch manifest can't be asked for");
+		return;
+	}
+	g_manifest.game = game;
+	g_manifest.version = version;
+	g_manifest.pokes = all;
+}
+
+//(the manifest's bytes, kPatchSize of them, zeros behind it)
+void ManifestCame(uint32_t file)
+{
+	const ManifestAsked asked = std::exchange(g_manifest, {});
+	std::string json;
+	for (uint32_t i = 0; i < kPatchSize; ++i)
+	{
+		const char ch = (char)ld8(file + i);
+		if (!ch) break;
+		json += ch;
+	}
+	PatchManifest manifest;
+	std::string why;
+	if (read_patch_manifest(json, manifest, why) && manifest.gameVersion != asked.game) why = "it's for another game version";
+	if (!why.empty())
+	{
+		rt_log("goldeneye: the server's patch manifest isn't gone by, %s: the live patch's parts are known by their words", why.c_str());
+		return;
+	}
+	const PatchFeatures features = patch_features(manifest);
+	const auto list = [](const std::string& names) { return names.empty() ? "none" : names.c_str(); };
+	rt_log("goldeneye: the server's patch manifest, %u parts: %s done here; %s of a revision we don't know (by their words); %s not done here", (unsigned)manifest.modules.size(), list(features.known), list(features.changed), list(features.others));
+	ApplyPokes(asked.pokes, asked.pokes.size(), asked.game, asked.version, features);
 }
 
 //(the patch file's data)
 void ApplyPatch(PPCContext& c)
 {
 	const uint32_t patch = c.r[3];
+	if (g_manifest.running && guest_ptr(patch))
+	{
+		ManifestCame(patch);
+		return;
+	}
+	if (guest_ptr(patch) && ld8(patch) == '{')
+	{
+		rt_log("goldeneye: a patch manifest nobody waits for any more is left out");
+		return;
+	}
+	g_manifest = {}; //a patch anew: one still asked for was about the last
 	if (!guest_ptr(patch))
 	{
 		rt_log("goldeneye: a live patch at %08X is not applied", patch);
@@ -248,8 +353,8 @@ void ApplyPatch(PPCContext& c)
 		rt_log("goldeneye: the server's live patch is for game version %08X, not %08X: left out (as a console does)", game, expected);
 		owned_from_patch(0);
 		character_from_patch(false);
-		estate_from_patch({});
-		outpost_from_patch({});
+		estate_from_patch({}, PatchState::Off);
+		outpost_from_patch({}, PatchState::Off);
 		g_welcome = false;
 		g_patch_tick = 0;
 		g_chain = {};
@@ -288,6 +393,15 @@ void ApplyPatch(PPCContext& c)
 		g_chain.pokes = all;
 		g_chain.first = all.size();
 	}
+	ApplyPokes(all, done, game, version, {});
+	if (g_chain.count) AskForNext(c, 2);
+	else AskForManifest(c, all, game, version);
+}
+
+//the patch's writes, the first of them made before (done): into data they're made, the parts we do our
+//own way are turned on or off, by the manifest or by their words
+void ApplyPokes(const Pokes& all, size_t done, uint32_t game, uint32_t version, const PatchFeatures& features)
+{
 	const uint32_t pokes = (uint32_t)all.size();
 	int owned = 0;
 	bool ownStates = false;
@@ -299,6 +413,7 @@ void ApplyPatch(PPCContext& c)
 		else if (word == kOwnedStatesWord && InAny(at, kOwnedCaves)) ownStates = true;
 	}
 	if (owned == 2 && ownStates) owned = 3;
+	if (features.owned != PatchState::Words) owned = features.owned == PatchState::On ? features.ownedVersion : 0;
 	//the welcome message: its branch and every word of its cave as we know them
 	bool welcomeHook = false;
 	uint32_t welcomeWords = 0;
@@ -308,7 +423,16 @@ void ApplyPatch(PPCContext& c)
 		if (at == kWelcomeHook && word == kWelcomeHookWord) welcomeHook = true;
 		else if (at >= kWelcomeCave && at < kWelcomeCaveEnd && !(at & 3) && word == kWelcomeCaveWords[(at - kWelcomeCave) / 4]) welcomeWords |= 1u << ((at - kWelcomeCave) / 4);
 	}
-	const bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
+	bool welcome = welcomeHook && welcomeWords == (1u << std::size(kWelcomeCaveWords)) - 1;
+	if (features.welcome != PatchState::Words) welcome = features.welcome == PatchState::On;
+	if (welcome && features.welcome == PatchState::On)
+	{
+		//its "%s", when this file didn't bring it
+		const uint32_t text = kWelcomeCaveWords[(kWelcomeTemplate - kWelcomeCave) / 4], there = ld32(kWelcomeTemplate);
+		if (there == 0) st32(kWelcomeTemplate, text);
+		else if (there != text) welcome = false;
+		if (!welcome) rt_log("goldeneye: the server's welcome message is in its manifest, but %08X isn't its text: left out", kWelcomeTemplate);
+	}
 	//online characters: its first word and every hook
 	bool characters = false;
 	uint32_t characterHooks = 0;
@@ -320,8 +444,9 @@ void ApplyPatch(PPCContext& c)
 			if (at == kCharacterHooks[h] && BranchInto(at, word, kCharacterCave)) characterHooks |= 1u << h;
 	}
 	characters = characters && characterHooks == (1u << std::size(kCharacterHooks)) - 1;
-	estate_from_patch(all);
-	outpost_from_patch(all);
+	if (features.characters != PatchState::Words) characters = features.characters == PatchState::On;
+	estate_from_patch(all, features.estate);
+	outpost_from_patch(all, features.outpost);
 	float tick = 0;
 	for (const auto& [at, word] : all)
 		if (at == kNetTick) std::memcpy(&tick, &word, 4);
@@ -368,7 +493,6 @@ void ApplyPatch(PPCContext& c)
 	g_welcome = welcome;
 	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s%s, %u into code and %u elsewhere left out",
 		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", characters ? " (online characters)" : "", code, elsewhere);
-	if (g_chain.count) AskForNext(c, 2);
 }
 
 } //namespace
@@ -1195,6 +1319,12 @@ void install_live_patch()
 {
 	if (!ppc_hook("_APPLYING_PATCH_", ApplyPatch))
 		rt_log("goldeneye: _APPLYING_PATCH_ is not hooked in this build, a live patch from the server gets poked into memory as it is");
+	orig_patch_task = ppc_hook("ApplyPatch_Wrapper", PatchTask);
+	if (!orig_patch_task || !ppc_site(kPatchNameSite, ManifestFileName))
+	{
+		rt_log("goldeneye: ApplyPatch_Wrapper has no hook or no site at %08X in this build, the server's patch manifest isn't asked for", kPatchNameSite);
+		orig_patch_task = nullptr;
+	}
 }
 
 //the real servers (Nintendo WFC, DemonWare) are gone, a community server answers instead

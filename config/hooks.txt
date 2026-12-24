@@ -116,6 +116,8 @@ ge_radar_draw          # turned with the view
 ge_mark_place          # so are the marks over the picture
 ge_player_view_draw    # the player's view is drawn: turned from where they look when TASLib asks for it (port/tas/view.cpp)
 ge_camera_shake        # the camera's shakes move the look-at point: scaled by Screen Shake (port/engine/shake.cpp)
+ApplyPatch_Wrapper     # the net task that gets a patch file and gives it to _APPLYING_PATCH_: ours gets patch_manifest.json (port/net/net.cpp)
+at 8021EE3C            # its file's name, made: the manifest's in its place
 _APPLYING_PATCH_       # the server's live patch: its data writes made, known code patches done natively, the rest left out (port/net/net.cpp)
 DemonWareAuthenticate_LobbyConnect  # going online starts: every cheat is switched off and stays off until a campaign level (port/cheats/online.cpp)
 startDemonwareAuthenticate          # the same, the other way it starts (port/cheats/online.cpp)
