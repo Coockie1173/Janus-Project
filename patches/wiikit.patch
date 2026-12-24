@@ -4483,10 +4483,10 @@ index c53d227..0ef6e60 100644
 +    if (io.applying) ai_dma_period = std::chrono::nanoseconds(period);
 +}
 diff --git a/runtime/ios.cpp b/runtime/ios.cpp
-index 23d837a..4ffb8ac 100644
+index 23d837a..0178a48 100644
 --- a/runtime/ios.cpp
 +++ b/runtime/ios.cpp
-@@ -25,18 +25,41 @@
+@@ -25,18 +25,42 @@
  // Devices so far: /dev/di (the disc, from the extracted tree), /dev/fs and
  // file paths (NAND, on a host folder), /dev/es (title identity, ticket and
  // TMD views), /dev/stm/immediate and /dev/stm/eventhook, /dev/usb/hid (no
@@ -4502,6 +4502,7 @@ index 23d837a..4ffb8ac 100644
  #include <deque>
  #include <filesystem>
  #include <map>
++#include <mutex>
  #include <memory>
  #include <vector>
  
@@ -4529,7 +4530,7 @@ index 23d837a..4ffb8ac 100644
  namespace fs = std::filesystem;
  
  namespace {
-@@ -90,6 +113,7 @@ struct Device {
+@@ -90,6 +114,7 @@ struct Device {
          (void)addr;
          return IPC_EINVAL;
      }
@@ -4537,7 +4538,7 @@ index 23d837a..4ffb8ac 100644
  };
  
  std::string g_nand;                                   // host folder holding the NAND
-@@ -105,6 +129,7 @@ void reply(uint32_t addr, int32_t result);
+@@ -105,6 +130,7 @@ void reply(uint32_t addr, int32_t result);
  // obeys either is an "unauthorized device".
  struct DI : Device {
      uint32_t error = 0;
@@ -4545,7 +4546,7 @@ index 23d837a..4ffb8ac 100644
      int32_t fail(uint32_t code) { error = code; return 2; }
      int32_t ioctl(uint32_t req, uint32_t in, uint32_t, uint32_t out, uint32_t out_len, uint32_t) override {
          uint32_t cmd = rd32(in) >> 24;
-@@ -133,6 +158,11 @@ struct DI : Device {
+@@ -133,6 +159,11 @@ struct DI : Device {
              uint32_t len = rd32(in + 4);
              uint64_t off = (uint64_t)rd32(in + 8) << 2;
              if (len > out_len) len = out_len;
@@ -4557,7 +4558,7 @@ index 23d837a..4ffb8ac 100644
              disc_read(off, host(out), len);
              return 1;
          }
-@@ -164,6 +194,12 @@ std::string host_path(const std::string& guest) { return g_nand + guest; }
+@@ -164,6 +195,12 @@ std::string host_path(const std::string& guest) { return g_nand + guest; }
  struct NandFile : Device {
      FILE* f = nullptr;
      uint32_t mode = 0;
@@ -4570,7 +4571,7 @@ index 23d837a..4ffb8ac 100644
      int32_t open(uint32_t m) override {
          mode = m;
          std::string p = host_path(name);
-@@ -173,6 +209,7 @@ struct NandFile : Device {
+@@ -173,6 +210,7 @@ struct NandFile : Device {
      }
      void close() override { if (f) std::fclose(f); f = nullptr; }
      int32_t read(uint32_t buf, uint32_t len) override {
@@ -4578,7 +4579,7 @@ index 23d837a..4ffb8ac 100644
          return (int32_t)std::fread(host(buf), 1, len, f);
      }
      int32_t write(uint32_t buf, uint32_t len) override {
-@@ -354,6 +391,7 @@ struct STMEventHook : Device {
+@@ -354,6 +392,7 @@ struct STMEventHook : Device {
  struct USBHID : Device {
      bool listed = false;
      uint32_t waiting = 0;                             // the pending GetDeviceChange
@@ -4586,7 +4587,7 @@ index 23d837a..4ffb8ac 100644
      int32_t ioctl(uint32_t req, uint32_t in, uint32_t in_len, uint32_t out, uint32_t out_len, uint32_t addr) override {
          switch (req) {
          case 0:                                       // GetDeviceChange: the attached devices, -1 ended
-@@ -374,8 +412,16 @@ struct USBHID : Device {
+@@ -374,8 +413,16 @@ struct USBHID : Device {
      }
  };
  
@@ -4603,7 +4604,7 @@ index 23d837a..4ffb8ac 100644
      if (path == "/dev/di") d = std::make_unique<DI>();
      else if (path == "/dev/fs") d = std::make_unique<FS>();
      else if (path == "/dev/es") d = std::make_unique<ES>();
-@@ -395,10 +441,191 @@ void reply(uint32_t addr, int32_t result) {
+@@ -395,10 +442,191 @@ void reply(uint32_t addr, int32_t result) {
      wr32(addr, 8);
      wr32(addr + 4, (uint32_t)result);
      wr32(addr + 8, cmd);
@@ -4796,7 +4797,7 @@ index 23d837a..4ffb8ac 100644
      uint32_t cmd = rd32(addr), fd = rd32(addr + 8);
      uint32_t a0 = rd32(addr + 0x0C), a1 = rd32(addr + 0x10), a2 = rd32(addr + 0x14), a3 = rd32(addr + 0x18),
               a4 = rd32(addr + 0x1C);
-@@ -464,7 +691,7 @@ void update() {
+@@ -464,7 +692,7 @@ void update() {
          if (r != PENDING) reply(addr, r);
          return;
      }
@@ -4805,7 +4806,7 @@ index 23d837a..4ffb8ac 100644
          arm_msg = replies.front().addr & 0x7FFFFFFFu; // physical
          replies.pop_front();
          ctrl.y1 = true;
-@@ -516,14 +743,24 @@ uint32_t ios_ipc_read(uint32_t reg) {
+@@ -516,14 +744,24 @@ uint32_t ios_ipc_read(uint32_t reg) {
  }
  
  void ios_idle() {
@@ -4832,7 +4833,7 @@ index 23d837a..4ffb8ac 100644
  }
  
  void ios_irq_flag_clear(uint32_t v) {
-@@ -547,3 +784,62 @@ void ios_init(const char* extract_dir, const char* nand_root) {
+@@ -547,3 +785,62 @@ void ios_init(const char* extract_dir, const char* nand_root) {
      for (const char* d : {"/shared2/sys", "/tmp", "/sys"}) fs::create_directories(g_nand + d);
      fs::create_directories(g_nand + data);
  }
