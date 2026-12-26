@@ -478,13 +478,21 @@ uint32_t HostLevelMesh(const GeMeshVertex** out)
 	*out = (const GeMeshVertex*)mesh.data();
 	return (uint32_t)mesh.size();
 }
+static_assert(sizeof(GeMovingItem) == sizeof(CollisionItem));
+std::vector<CollisionItem> g_movingItems;
 uint32_t HostMovingMesh(const GeMeshVertex** out)
 {
 	static std::vector<CollisionVertex> mesh;
 	mesh.clear();
-	if (g_pBoundary) collision_moving(*g_pBoundary, mesh);
+	g_movingItems.clear();
+	if (g_pBoundary) collision_moving(*g_pBoundary, mesh, &g_movingItems);
 	*out = (const GeMeshVertex*)mesh.data();
 	return (uint32_t)mesh.size();
+}
+uint32_t HostMovingItems(const GeMovingItem** out)
+{
+	*out = (const GeMovingItem*)g_movingItems.data();
+	return (uint32_t)g_movingItems.size();
 }
 uint32_t HostLevelSignature() { return collision_signature(); }
 uint32_t HostGameFile(uint32_t hash, const uint8_t** out)
@@ -528,6 +536,7 @@ const GeTasHost kHost{
 	HostHead,
 	HostTurnDrawnView,
 	HostSetDrawnCamera,
+	HostMovingItems,
 };
 
 void Shutdown()

@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 17
+#define GE_TAS_API_VERSION 18
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -94,6 +94,13 @@ typedef struct GeMeshVertex
 	float x, y, z;
 	uint8_t r, g, b, a;
 } GeMeshVertex;
+//api 18: one of what moves
+typedef struct GeMovingItem
+{
+	uint32_t item, first, count; //its corners in MovingMesh's
+	float x, y, z, reach2; //the ball the game has round it: a body touches it only while its own ball's middle is nearer than the two radii, squared and
+	//added up. it stays where the item is, a door that's gone far enough up isn't there for a body any more
+} GeMovingItem;
 //what a body may touch that isn't the level (a door, a crate, a barrier), and people
 enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1 };
 typedef struct GeThing
@@ -240,6 +247,9 @@ typedef struct GeTasHost
 	//degrees from the picture's lower edge to its upper one, roll radians), without the hud. body 1: the player's own body is
 	//in it, 0: their arms, as in first person. the picture only, like TurnDrawnView, which it goes before. eye null: the player's view
 	void (*SetDrawnCamera)(const float* eye, const float* look, float fov, float roll, int body);
+
+	//api 18: whose the last MovingMesh's triangles are, how many items (the host's, until the next MovingMesh). people aren't among them
+	uint32_t (*MovingItems)(const GeMovingItem** out);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

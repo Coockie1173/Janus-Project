@@ -108,6 +108,7 @@ const uint32_t kObjectNext = 0x4, kObjectList = 0x10, kObjectVt = 0x18, kObjectF
 const uint32_t kObjectMatrix = 0x98, kObjectChildren = 0x130, kScoop = 0x50;
 const uint32_t kGroupScoop = 0x8031D920, kEntityScoop = 0x803144D0;
 const uint32_t kObjectAnim = 0x114, kAnimSize = 0x1C, kAnimVertices = 0x8, kPartIndex = 0x52, kItemPos = 0xF8;
+const uint32_t kItemBalls = 0x104; //by the item's place in the list, four floats
 const uint32_t kAllItems = 0x0, kItemMatrix = 0x98, kBodyVtShape = 0x24, kShapeGetter = 0x800F24E0, kBodyShape = 0x18C;
 const uint32_t kWorldMatrixFn = 0x80301960;
 const int kRegather = 30; //frames between two looks at the level, whatever the signature says
@@ -124,6 +125,7 @@ uint32_t g_signature = 0;
 int g_settle = 0;
 std::vector<Vertex> g_mesh; //what's being gathered
 std::vector<Vertex> g_level, g_moving, g_sent;
+std::vector<CollisionItem> g_movingItems; //whose g_moving's are, people aside
 uint32_t g_unknown = 0; //entities that were none of the three
 struct { uint32_t updates, gathers, sends, maps, zones, zonesIn, placements, placementsIn, items, people; } g_count{}; //for GE_TRACE
 float g_clip[16]{}; //the player's view as last drawn
@@ -467,13 +469,14 @@ template <class Fn> void EachItem(uint32_t list, Fn fn)
 		if (!Readable(item, 0x160)) continue;
 		uint32_t body = ld32(item + kItemBody);
 		if (Readable(body, 0x10) && (ld16(body + kBodyFlags) & kBodyNoCollide)) continue;
-		fn(item, Readable(body, 0x10) ? body : 0);
+		fn(item, Readable(body, 0x10) ? body : 0, (uint32_t)n);
 	}
 }
 
 void GatherMoving(PPCContext& c)
 {
 	g_mesh.clear();
+	g_movingItems.clear();
 	//the game's own function is called on its thread, with room under its stack, and the registers put back after
 	PPCContext saved = c;
 	c.r[1] -= 0x400;
@@ -481,14 +484,16 @@ void GatherMoving(PPCContext& c)
 	uint32_t identity = g_scratch + 0x10;
 	for (int i = 0; i < 16; ++i) stf(identity + i * 4, i % 5 == 0 ? 1.0f : 0.0f);
 	g_count.items = g_count.people = 0;
-	EachItem(kItemList, [&](uint32_t item, uint32_t) {
-		uint32_t flags = 0;
+	EachItem(kItemList, [&](uint32_t item, uint32_t, uint32_t place) {
+		uint32_t flags = 0, first = (uint32_t)g_mesh.size();
 		++g_count.items;
 		if (uint32_t world = WorldMatrix(c, item, identity, flags, 0)) Objects(c, ld32(item + kItemObjects), world, flags, 0);
+		uint32_t ball = kWorld + kItemBalls + place * 0x10;
+		if (g_mesh.size() > first && Readable(ball, 0x10)) g_movingItems.push_back({item, first, (uint32_t)g_mesh.size() - first, {ldf(ball), ldf(ball + 4), ldf(ball + 8), ldf(ball + 12)}});
 	});
 	//a person's matrix is asked for the same way, the kept one stands still while they aren't drawn
 	FindEye();
-	EachItem(kAllItems, [&](uint32_t item, uint32_t body) {
+	EachItem(kAllItems, [&](uint32_t item, uint32_t body, uint32_t) {
 		uint32_t flags = 0;
 		if (!body) return;
 		++g_count.people;
@@ -656,10 +661,11 @@ void collision_level(std::vector<CollisionVertex>& out)
 	Gather();
 	out = g_level;
 }
-void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out)
+void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out, std::vector<CollisionItem>* items)
 {
 	GatherMoving(c);
 	out = g_moving;
+	if (items) *items = g_movingItems;
 }
 uint32_t collision_signature() { return Signature(); }
 bool collision_view() { return g_view; }

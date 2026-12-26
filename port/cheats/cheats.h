@@ -62,7 +62,12 @@ struct CollisionVertex //a triangle's corner, three in a row
 	uint8_t color[4];
 };
 void collision_level(std::vector<CollisionVertex>& out); //the loaded level as a body collides with it, only read
-void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out); //what moves and people, the game's own functions run
+struct CollisionItem //one of what moves: its corners in the mesh, and the ball round it a body has to be in for the game to look at it
+{
+	uint32_t item, first, count;
+	float ball[4]; //x y z, the radius squared
+};
+void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out, std::vector<CollisionItem>* items = nullptr); //what moves and people, the game's own functions run
 uint32_t collision_signature(); //changes when a part of the level comes or goes
 bool collision_view(); //cheat, the level's collision is drawn in place of the world
 void set_collision_view(bool on);
