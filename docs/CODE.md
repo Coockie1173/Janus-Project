@@ -769,6 +769,10 @@ the cursor in the middle of the picture (`video_center_mouse`). The prompts stay
 prompts.cpp runs `ge_prompt_buttons` (801CF680) with the input object's `+0x136` set to the
 Classic's, and takes the Remote's A and B characters in the menus' tags as A and B.
 
+`RemoteCursor` (hook on `ge_remote_cursor`, 801C9A90) is Shake to Recenter: a gesture of the Remote that does an action sets
+the input object's `+0x80` to a second, and the cursor eases to the middle while it counts down. With the
+setting off it's cleared before the game reads it; the action itself is done by then.
+
 ### `input/lean.cpp`
 
 Leaning while aiming down the sight, which the Wii does with the Remote tilted: two keys (Extra 7

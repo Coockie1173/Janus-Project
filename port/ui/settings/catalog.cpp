@@ -187,6 +187,8 @@ void BuildSettings()
 		motion_controls, [](bool on) { set_motion_controls(on); g_dirty = true; });
 	AddToggle(kRemote, "remote_rumble", "Wii Remote Rumble", "On: a real Wii Remote rumbles when the game asks, as on the Wii. Off (as it starts): it never does. A gamepad's rumble stays as it is.",
 		wii_remote_rumble, [](bool on) { set_wii_remote_rumble(on); g_dirty = true; });
+	AddToggle(kRemote, "shake_recenter", "Shake to Recenter", "On: shaking the Wii Remote pulls the cursor to the middle of the screen, as on the Wii. Off: the cursor stays where you point. What the shake does in the game stays the same.",
+		shake_recenter, [](bool on) { set_shake_recenter(on); g_dirty = true; });
 	if (remote_pair_supported())
 	{
 		Setting& pair = AddSetting(kRemote, Setting::kAction, "remote_pair", "Pair Wii Remote", "Select, then press the red sync button under the Wii Remote's battery cover. It looks for about 30 seconds. Once paired, a button on the Remote reconnects it next time.");

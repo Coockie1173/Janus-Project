@@ -49,6 +49,8 @@ Rumble is off until it's turned on in F1 > Control Settings > Wii Remote Setting
 
 F1 > Control Settings > Wii Remote Settings > **Sensor Bar Position** says how far above or below the screen's middle the sensor bar is, so that pointing at the middle of the screen puts the cursor there. It starts at 12.5% Above, a Wii's setting for a bar on top of the TV (12.5% Below is its bar under the TV). Point at the middle and slide it until the cursor sits there. It's kept in `settings.env` as `LAUNCH_SENSORBAR`, in percent of the screen's height (less than 0 above).
 
+F1 > Control Settings > Wii Remote Settings > **Shake to Recenter**: on (the game's own way), shaking the Remote pulls the cursor to the middle of the screen for a second. Off, the cursor stays where you point; what the shake does in the game (a melee, a reload, by the layout) stays the same. It's kept in `settings.env` as `LAUNCH_SHAKERECENTER`.
+
 The game has its own Remote settings, on its Advanced Wii Remote Settings page, kept in its save, so Dolphin and this port each have their own:
 - **Turn While Cursor Offscreen**: on, the view keeps turning while the cursor is past the screen's edge. Off, the game shows a red "no" sign instead and brings the aim back.
 - **Auto Recenter**: the aim drifting back to the middle.

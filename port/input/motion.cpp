@@ -62,7 +62,23 @@ const Swap kPlay[]{
 };
 
 std::atomic<bool> g_motion{false};
+std::atomic<bool> g_shake_recenter{true};
 bool g_trace = false;
+
+const uint32_t kInShaken = 0x80; //the input object's: the seconds left of the cursor's pull to the middle, 1 when a gesture of the remote does something
+PPCFunc orig_remote_cursor = nullptr;
+
+//(the console's input object, u8* recentering) -> r3. the gesture has done its action by now, only the cursor goes by the time
+void RemoteCursor(PPCContext& c)
+{
+	const uint32_t input = c.r[3];
+	if (!g_shake_recenter && guest_ptr(input) && ldf(input + kInShaken) > 0)
+	{
+		stf(input + kInShaken, 0);
+		if (g_trace) rt_log("goldeneye: motion: the remote's shake leaves the cursor where it is");
+	}
+	orig_remote_cursor(c);
+}
 
 void Apply(const Swap* pSwaps, size_t count, uint32_t classic, PadState& p)
 {
@@ -128,6 +144,10 @@ void motion_frame()
 bool wii_remote_rumble() { return remote_rumble_enabled(); }
 void set_wii_remote_rumble(bool on) { remote_set_rumble_enabled(on); }
 
+//the cursor's pull to the middle when the remote is shaken (LAUNCH_SHAKERECENTER): the game's, on until turned off
+bool shake_recenter() { return g_shake_recenter; }
+void set_shake_recenter(bool on) { g_shake_recenter = on; }
+
 //where the sensor bar is (LAUNCH_SENSORBAR), in % of the screen's height: the pointer's -1..1 spans it, and moves
 //1.25 times kpad's sensor height (wiikit's remote_sensor_height), so the wii's -0.2 (above) is -12.5%
 const float kPercentPerHeight = 1.25f / 2 * 100;
@@ -142,6 +162,10 @@ void install_motion()
 	set_wii_remote_rumble(!rumble.empty() && std::atoi(rumble.c_str()) != 0);
 	const std::string bar = saved_setting("GE_SENSOR_BAR", "LAUNCH_SENSORBAR");
 	if (!bar.empty()) set_wii_sensor_bar((float)std::atof(bar.c_str()));
+	const std::string recenter = saved_setting("GE_SHAKE_RECENTER", "LAUNCH_SHAKERECENTER");
+	set_shake_recenter(recenter.empty() || std::atoi(recenter.c_str()) != 0);
+	orig_remote_cursor = ppc_hook("ge_remote_cursor", RemoteCursor);
+	if (!orig_remote_cursor) rt_log("goldeneye: ge_remote_cursor is not hooked in this build, a shake of the remote always recenters the cursor");
 	wpad_set_remote_filter(RemoteFilter);
 	//where this game's wpad corrects a real remote's camera dots (names-manual's WPADiParseCalibration): its
 	//control blocks' pointers (806AC770, by channel, as fn_804EF680 sets them) and the blocks (806AD7A0, 0xBE0

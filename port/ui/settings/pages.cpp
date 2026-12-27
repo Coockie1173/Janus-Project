@@ -508,8 +508,9 @@ void build_pages() {
         g_dirty = true;
     }});
 
-    g_pages[kRemote].rows.push_back({"Restore Defaults", "Back to rumble off and the sensor bar 12.5% above the screen's middle, a Wii's.", {}, {}, [] {
+    g_pages[kRemote].rows.push_back({"Restore Defaults", "Back to rumble off, a shake recentering the cursor and the sensor bar 12.5% above the screen's middle, a Wii's.", {}, {}, [] {
         set_wii_remote_rumble(false);
+        set_shake_recenter(true);
         set_wii_sensor_bar(-kSensorBarWii);
         g_dirty = true;
     }});

@@ -50,6 +50,8 @@ bool wii_remote_rumble(); //a real wii remote rumbles when the game asks
 void set_wii_remote_rumble(bool on);
 float wii_sensor_bar(); //where the sensor bar is from the screen's middle, in % of its height: less than 0 above, more below
 void set_wii_sensor_bar(float percent);
+bool shake_recenter(); //a gesture of the remote pulls the cursor to the middle for a second, as on the wii
+void set_shake_recenter(bool on);
 const float kSensorBarWii = 12.5f, kSensorBarMax = 40.0f; //a wii's, above or below; the menu's farthest
 
 //lean.cpp

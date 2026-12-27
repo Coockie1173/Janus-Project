@@ -208,6 +208,7 @@ ge_character_sheet_load # the character sheet filled: the custom characters' row
 ge_character_insert    # a character row in: the custom characters' go in first
 ge_skin_insert         # a skin row in: the custom characters' go in first, once
 ge_lean_angle          # the lean while aiming: the lean keys tilt the Remote with a Classic too (port/input/lean.cpp)
+ge_remote_cursor       # the Remote's cursor: a shake of the Remote doesn't pull it to the middle (port/input/motion.cpp)
 
 # Mr. White's Estate, a server's live patch: its branches into caves done by our code (port/net/estate.cpp)
 at 8023CF5C            # the Conflict vote's pool: Estate added
