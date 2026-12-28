@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 20
+#define GE_TAS_API_VERSION 21
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -108,6 +108,12 @@ typedef struct GeBodyHeld
 	float x, y, z, time; //what has added up, metres and seconds
 	int32_t moved, failed; //steps in a row that got somewhere, and that didn't
 } GeBodyHeld;
+//api 21: a stretch of LevelMesh's and where the game has it for a body: only while the body's middle is in one of those zones
+typedef struct GeMeshZones
+{
+	uint32_t first, count, map; //its corners, the map in the world's list
+	uint32_t zones[8]; //a bit each, of the 256 a map can have
+} GeMeshZones;
 //what a body may touch that isn't the level (a door, a crate, a barrier), and people
 enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1 };
 typedef struct GeThing
@@ -264,6 +270,9 @@ typedef struct GeTasHost
 	//api 20: MenuRow drawn as a slider: at is where its knob is (0..1), slide the knob dragged there by the mouse
 	void (*MenuSlider)(int page, const char* label, const char* hint, const char* (*value)(void* user), void (*adjust)(void* user, int dir),
 		void (*select)(void* user), float (*at)(void* user), void (*slide)(void* user, float to), void* user);
+
+	//api 21: the zones of the last LevelMesh's triangles, how many stretches (the host's, until the next LevelMesh)
+	uint32_t (*LevelZones)(const GeMeshZones** out);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

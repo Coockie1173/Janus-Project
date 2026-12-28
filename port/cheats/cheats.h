@@ -61,7 +61,12 @@ struct CollisionVertex //a triangle's corner, three in a row
 	float pos[3];
 	uint8_t color[4];
 };
-void collision_level(std::vector<CollisionVertex>& out); //the loaded level as a body collides with it, only read
+struct CollisionZones //a stretch of the level's mesh, and the zones the game hands it to a body in: elsewhere nothing of it is there for one
+{
+	uint32_t first, count, map; //its corners, the map in the world's list
+	uint32_t zones[8]; //a bit each
+};
+void collision_level(std::vector<CollisionVertex>& out, std::vector<CollisionZones>* zones = nullptr); //the loaded level as a body collides with it, only read
 struct CollisionItem //one of what moves: its corners in the mesh, and the ball round it a body has to be in for the game to look at it
 {
 	uint32_t item, first, count;

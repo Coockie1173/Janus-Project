@@ -478,12 +478,19 @@ void HostTurnDrawnView(float yaw, float pitch) { view_turn(yaw, pitch); }
 void HostSetDrawnCamera(const float* eye, const float* look, float fov, float roll, int body) { view_camera(eye, look, fov, roll, body != 0); }
 int HostHead(uint32_t item, float* at, float* radius) { return g_pBoundary && person_head(*g_pBoundary, item, at, radius) ? 1 : 0; }
 static_assert(sizeof(GeMeshVertex) == sizeof(CollisionVertex));
+static_assert(sizeof(GeMeshZones) == sizeof(CollisionZones));
+std::vector<CollisionZones> g_levelZones;
 uint32_t HostLevelMesh(const GeMeshVertex** out)
 {
 	static std::vector<CollisionVertex> mesh;
-	collision_level(mesh);
+	collision_level(mesh, &g_levelZones);
 	*out = (const GeMeshVertex*)mesh.data();
 	return (uint32_t)mesh.size();
+}
+uint32_t HostLevelZones(const GeMeshZones** out)
+{
+	*out = (const GeMeshZones*)g_levelZones.data();
+	return (uint32_t)g_levelZones.size();
 }
 static_assert(sizeof(GeMovingItem) == sizeof(CollisionItem));
 std::vector<CollisionItem> g_movingItems;
@@ -552,6 +559,7 @@ const GeTasHost kHost{
 	HostMovingItems,
 	HostBodyHeld,
 	HostMenuSlider,
+	HostLevelZones,
 };
 
 void Shutdown()

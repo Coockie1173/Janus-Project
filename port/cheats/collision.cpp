@@ -11,6 +11,9 @@
 //bytes each, how many at +0x138: a matrix, the entity's hash at +0x80
 //the game collides with an entity that has bit 0x100 in its flags (+4), fn_80315C10 hands
 //those near a body to its scoop and fn_80296160 goes over their triangles
+//a body only gets those of the zone its middle is in: the zone's own entity, and the placements in its tree. the tree's offset
+//is at the zone's +0xB0, then at +8 there: a node has how many under it (0 a leaf), flags (8 a body looks at it), a leaf's
+//placements a short and their flags each, a node's a box and an offset (0x1C bytes each, fn_802EFA70)
 //not with the entity itself when it has a variant for it (fn_802CD850): the byte at +0x43 is
 //a bit for each variant there is, the word's other 24 bits an offset from +0x40 to a word
 //for each, again an offset in its top 24 bits. bit 0 is the one a body collides with, a
@@ -79,6 +82,8 @@
 #include "tas/tas.h"
 #include "ge.h"
 #include <atomic>
+#include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -94,7 +99,7 @@ const uint32_t kPlayerViewCall = 0x8017051C; //where ge_camera_apply returns to 
 const uint32_t kMapFile = 0x1C, kMapHash = 0x20, kPlacementCount = 0x138, kPlacements = 0x13C;
 const uint32_t kFileHeader = 0x24, kGeom = 0x47454F4D;
 const uint32_t kEntities = 0x48, kPlaced = 0x50, kMapList = 0x70; //the header's lists: two shorts, an offset
-const uint32_t kZoneCount = 0x84, kZones = 0x88, kZoneSize = 0x8C;
+const uint32_t kZoneCount = 0x84, kZones = 0x88, kZoneSize = 0x8C, kZoneLists = 0xB0, kForBodies = 8;
 const uint32_t kPlacementSize = 0x9C, kPlacementHash = 0x80;
 const uint32_t kFlags = 0x4, kCollides = 0x100, kEntityFile = 0x4C;
 const uint32_t kEntryLoaded = 0x80000000;
@@ -125,6 +130,7 @@ uint32_t g_signature = 0;
 int g_settle = 0;
 std::vector<Vertex> g_mesh; //what's being gathered
 std::vector<Vertex> g_level, g_moving, g_sent;
+std::vector<CollisionZones> g_zones; //which zones have which of g_level
 std::vector<CollisionItem> g_movingItems; //whose g_moving's are, people aside
 uint32_t g_unknown = 0; //entities that were none of the three
 struct { uint32_t updates, gathers, sends, maps, zones, zonesIn, placements, placementsIn, items, people; } g_count{}; //for GE_TRACE
@@ -547,25 +553,64 @@ uint32_t Signature()
 	return hash;
 }
 
+//the placements a body gets in a zone
+template <class Fn> void Placed(uint32_t node, Fn fn, int depth = 0)
+{
+	if (depth > 16 || !Readable(node, 8) || !(ld8(node + 1) & kForBodies)) return;
+	const uint32_t under = ld8(node);
+	if (under == 0)
+	{
+		const uint32_t count = ld16(node + 2);
+		for (uint32_t i = 0; i < count && Readable(node + 4 + i * 4, 4); ++i)
+			if (ld8(node + 6 + i * 4) & kForBodies) fn((uint32_t)ld16(node + 4 + i * 4));
+	}
+	for (uint32_t i = 0; i < under; ++i)
+		if (uint32_t next = Rel(node + 4 + i * 0x1C)) Placed(next, fn, depth + 1);
+}
+//what was gathered since first is of those zones
+void Zoned(size_t first, uint32_t map, const std::array<uint32_t, 8>& zones)
+{
+	if (g_mesh.size() == first) return;
+	CollisionZones z{(uint32_t)first, (uint32_t)(g_mesh.size() - first), map, {}};
+	std::copy(zones.begin(), zones.end(), z.zones);
+	g_zones.push_back(z);
+}
+
 void Gather()
 {
 	static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 	g_mesh.clear();
+	g_zones.clear();
 	g_unknown = 0;
 	++g_count.gathers;
 	g_count.maps = g_count.zones = g_count.zonesIn = g_count.placements = g_count.placementsIn = 0;
-	EachMap([](uint32_t map, uint32_t header) {
+	std::vector<std::array<uint32_t, 8>> placed; //by placement, its zones
+	EachMap([&placed](uint32_t map, uint32_t header) {
 		++g_count.maps;
+		uint32_t place = 0; //the map's in the list
+		while (place < 16 && ld32(ld32(kWorld + kMaps) + place * 4) != map) ++place;
+		std::array<uint32_t, 8> all;
+		all.fill(~0u);
+		bool known = false;
+		placed.assign(std::min(ld32(map + kPlacementCount), 0x4000u), {});
 		if (uint32_t data = MapData(map, header))
 		{
 			uint32_t zones = ld32(data + kZoneCount);
+			known = zones > 0 && zones <= 256;
 			if (zones <= 0x400 && Readable(data, kZones + zones * kZoneSize))
 				for (uint32_t z = 0; z < zones; ++z)
 				{
+					std::array<uint32_t, 8> own{};
+					if (known) own[z >> 5] = 1u << (z & 31);
+					const uint32_t lists = Rel(data + z * kZoneSize + kZoneLists);
+					if (known && lists)
+						Placed(Rel(lists + 8), [&](uint32_t i) { if (i < placed.size()) placed[i][z >> 5] |= 1u << (z & 31); });
+					const size_t first = g_mesh.size();
 					uint32_t entity = Find(header + kEntities, 0x10, ld32(data + kZones + z * kZoneSize));
 					++g_count.zones;
 					if (entity) ++g_count.zonesIn;
 					Collider(entity, identity, kLevel);
+					Zoned(first, place, known ? own : all);
 				}
 		}
 		uint32_t placements = ld32(map + kPlacements), count = ld32(map + kPlacementCount);
@@ -577,7 +622,9 @@ void Gather()
 			uint32_t entity = Find(header + kPlaced, 0x14, ld32(placement + kPlacementHash));
 			++g_count.placements;
 			if (entity) ++g_count.placementsIn;
+			const size_t first = g_mesh.size();
 			if (Matrix(placement, matrix)) Collider(entity, matrix, kProp);
+			Zoned(first, place, known ? placed[i] : all);
 		}
 	});
 	g_level.swap(g_mesh);
@@ -656,10 +703,11 @@ void WorldDraw(PPCContext& c)
 }
 } //namespace
 
-void collision_level(std::vector<CollisionVertex>& out)
+void collision_level(std::vector<CollisionVertex>& out, std::vector<CollisionZones>* zones)
 {
 	Gather();
 	out = g_level;
+	if (zones) *zones = g_zones;
 }
 void collision_moving(PPCContext& c, std::vector<CollisionVertex>& out, std::vector<CollisionItem>* items)
 {
