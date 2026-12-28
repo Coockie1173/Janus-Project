@@ -23,6 +23,7 @@
 //afterwards (launch.sh runs it when a run leaves a new dump).
 #include "ge.h"
 #include "ge_version.h"
+#include "tas/tas.h"
 #include "mem.h"
 #include <algorithm>
 #include <atomic>
@@ -476,7 +477,7 @@ namespace
 			const uint32_t Frame{ ld32r(kFrameCount) };
 			const uint64_t Drawn{ video_frames() }; //stays 0 without the window: never a stall then
 			GameStill = (Frame != LastFrame || Frame == 0) ? 0 : GameStill + 1;
-			DrawStill = (Drawn != LastDrawn || Drawn == 0) ? 0 : DrawStill + 1;
+			DrawStill = (Drawn != LastDrawn || Drawn == 0 || view_unseen()) ? 0 : DrawStill + 1;
 			if (DrawStill == 0)
 			{
 				FrameAtLastDraw = Frame;

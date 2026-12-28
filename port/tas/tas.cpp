@@ -162,58 +162,50 @@ const uint8_t* HostMemory(uint32_t a, uint32_t size)
 }
 uint32_t HostMem2Size() { return g_mem2_size; }
 
-//a state is the whole machine (140 MB or so) and the library may want one every few frames: it's made in
-//a buffer kept from one to the next, and handed over in one of the blocks given back before (FreeState
-//keeps two), so neither is a fresh allocation that has to be faulted in page by page
+//a state is the whole machine (140 MB or so) and the library may want one every few frames: it's made in the buffer
+//that's handed over, one of those given back before (FreeState keeps two) so it needn't be faulted in page by page
 std::mutex g_stateMx;
-std::vector<std::pair<void*, size_t>> g_stateSpare; //blocks given back, and their sizes
-std::vector<std::pair<void*, size_t>> g_stateOut; //blocks handed out
-void* StateBlock(size_t size)
-{
-	std::lock_guard<std::mutex> lk(g_stateMx);
-	for (size_t i = 0; i < g_stateSpare.size(); ++i)
-		if (g_stateSpare[i].second >= size)
-		{
-			auto b = g_stateSpare[i];
-			g_stateSpare.erase(g_stateSpare.begin() + (ptrdiff_t)i);
-			g_stateOut.push_back(b);
-			return b.first;
-		}
-	const size_t cap = size + (size >> 4); //room for the next one, a little bigger
-	void* p = std::malloc(cap);
-	if (p) g_stateOut.push_back({p, cap});
-	return p;
-}
+std::vector<std::vector<uint8_t>> g_stateSpare, g_stateOut; //given back, handed out
 int HostSaveState(void** data, uint32_t* size)
 {
 	*data = nullptr;
 	*size = 0;
 	if (!g_pBoundary) return 0;
-	static std::vector<uint8_t> out; //the game's thread only
+	static size_t last = 0; //the game's thread only
+	std::vector<uint8_t> out;
+	{
+		std::lock_guard<std::mutex> lk(g_stateMx);
+		if (!g_stateSpare.empty()) out = std::move(g_stateSpare.back()), g_stateSpare.pop_back();
+	}
+	if (out.capacity() < last) out.clear(), out.reserve(last + (last >> 4)); //room for the next one, a little bigger
 	std::string err;
-	if (!rt_state_save(*g_pBoundary, out, err))
+	const bool saved = rt_state_save(*g_pBoundary, out, err);
+	std::lock_guard<std::mutex> lk(g_stateMx);
+	if (!saved)
 	{
 		rt_log("taslib: no state: %s", err.c_str());
+		if (g_stateSpare.size() < 2) g_stateSpare.push_back(std::move(out));
 		return 0;
 	}
-	void* p = StateBlock(out.size());
-	if (!p) return 0;
-	std::memcpy(p, out.data(), out.size());
-	*data = p;
+	last = out.size();
+	*data = out.data();
 	*size = (uint32_t)out.size();
+	g_stateOut.push_back(std::move(out));
 	return 1;
 }
 void HostFreeState(void* data) //any thread, and blocks of the library's own malloc too
 {
 	if (!data) return;
+	std::vector<uint8_t> done; //(freed past the lock)
 	{
 		std::lock_guard<std::mutex> lk(g_stateMx);
-		auto it = std::find_if(g_stateOut.begin(), g_stateOut.end(), [data](const auto& b) { return b.first == data; });
+		auto it = std::find_if(g_stateOut.begin(), g_stateOut.end(), [data](const auto& b) { return b.data() == data; });
 		if (it != g_stateOut.end())
 		{
-			const auto b = *it;
+			done = std::move(*it);
 			g_stateOut.erase(it);
-			if (g_stateSpare.size() < 2) { g_stateSpare.push_back(b); return; }
+			if (g_stateSpare.size() < 2) g_stateSpare.push_back(std::move(done));
+			return;
 		}
 	}
 	std::free(data);
@@ -256,8 +248,12 @@ void HostStopVideo() { video_capture_stop(); }
 int HostViewClip(float* m) { return player_clip(m) ? 1 : 0; }
 void HostSetQuiet(int on)
 {
-	video_hold(on != 0);
-	audio_hold(on != 0);
+	const bool quiet = on != 0;
+	//the game's own draw still runs whole (what it goes through is part of the play), the GP parses it and draws none of it
+	if (!quiet) view_quiet(false), gx_mute(false);
+	video_hold(quiet);
+	audio_hold(quiet);
+	if (quiet) view_quiet(true), gx_mute(true);
 }
 void HostSetSpeed(double speed) { rt_set_speed(std::clamp(speed, 1.0 / 64, 64.0)); }
 void HostSetFixedRate(uint32_t fps) { g_fixedRate = fps == 0 ? 0 : std::clamp(fps, 30u, 1000u); }

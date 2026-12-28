@@ -27,6 +27,7 @@
 #include "input/mouse.h"
 #include "ge.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +51,7 @@ PPCFunc orig_view_draw = nullptr, orig_frame_queue = nullptr, orig_draw_done = n
 float g_yaw = 0, g_pitch = 0; //the game's thread only
 uint32_t g_clip[16]{}; //the turned picture's
 bool g_turning = false; //the turned picture is being made
+std::atomic<bool> g_quiet{false}; //nobody sees the frames
 bool g_muted = false; //the game's own is, behind it
 
 struct V3 { float x, y, z; };
@@ -203,7 +205,7 @@ uint32_t BodyController()
 void FrameQueue(PPCContext& c)
 {
 	const uint32_t engine = ld32(kEngine);
-	if ((g_camera.on || g_yaw != 0 || g_pitch != 0) && !g_gx_skip_frames && guest_ptr(engine) && ld8(engine + kEngineRuns))
+	if (!g_quiet && (g_camera.on || g_yaw != 0 || g_pitch != 0) && !g_gx_skip_frames && guest_ptr(engine) && ld8(engine + kEngineRuns))
 	{
 		g_muted = rt_trial(c, [](PPCContext& t) {
 			g_turning = true;
@@ -222,6 +224,8 @@ void FrameQueue(PPCContext& c)
 
 bool view_turning() { return g_turning; }
 bool view_from_camera() { return g_turning && g_camera.on; }
+void view_quiet(bool on) { g_quiet = on; }
+bool view_unseen() { return g_quiet; }
 bool view_muted() { return g_muted; }
 void view_frame_drawn()
 {
