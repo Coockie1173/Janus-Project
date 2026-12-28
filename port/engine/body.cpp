@@ -259,6 +259,8 @@ void BodyUpdateTraced(PPCContext& c)
 
 } //namespace
 
+BodyHeld body_held() { return {g_body.m_Console, {g_body.m_Move.x, g_body.m_Move.y, g_body.m_Move.z}, g_body.m_Time, g_body.m_Moved, g_body.m_Failed}; }
+
 void install_body()
 {
 	rt_state_register("body", [](StateIO& io) { io.pod(g_body); });

@@ -42,6 +42,14 @@ void install_zones();
 bool zones_mark(); //F9 with GE_ZONELOG: a mark in the log, false when there is none
 
 //body.cpp
+//the console's steps the player's body takes where it's stuck (body.cpp), as the last frame left them
+struct BodyHeld
+{
+	bool on = false;
+	float move[3] = {}, time = 0; //what has added up for the next one
+	int moved = 0, failed = 0;
+};
+BodyHeld body_held();
 void install_body();
 
 //unload.cpp

@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 18
+#define GE_TAS_API_VERSION 19
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -101,6 +101,13 @@ typedef struct GeMovingItem
 	float x, y, z, reach2; //the ball the game has round it: a body touches it only while its own ball's middle is nearer than the two radii, squared and
 	//added up. it stays where the item is, a door that's gone far enough up isn't there for a body any more
 } GeMovingItem;
+//api 19: over 30 frames a second a body that's pushed at something and gets nowhere takes the console's steps (port/engine/body.cpp):
+//it's held where it is while a 30th of a second's moves add up, and takes them as one
+typedef struct GeBodyHeld
+{
+	float x, y, z, time; //what has added up, metres and seconds
+	int32_t moved, failed; //steps in a row that got somewhere, and that didn't
+} GeBodyHeld;
 //what a body may touch that isn't the level (a door, a crate, a barrier), and people
 enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1 };
 typedef struct GeThing
@@ -250,6 +257,9 @@ typedef struct GeTasHost
 
 	//api 18: whose the last MovingMesh's triangles are, how many items (the host's, until the next MovingMesh). people aren't among them
 	uint32_t (*MovingItems)(const GeMovingItem** out);
+
+	//api 19: how the local player's body is being moved. 0: a step a frame
+	int (*BodyHeld)(GeBodyHeld* out);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

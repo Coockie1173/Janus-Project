@@ -13,6 +13,7 @@
 #include "tas/taslib_api.h"
 #include "input/mouse.h"
 #include "ge.h"
+#include "engine/engine.h"
 #include "ge_version.h"
 #include "video.h"
 #include "ui/popwindow.h"
@@ -490,6 +491,12 @@ uint32_t HostMovingItems(const GeMovingItem** out)
 	*out = (const GeMovingItem*)g_movingItems.data();
 	return (uint32_t)g_movingItems.size();
 }
+int HostBodyHeld(GeBodyHeld* out)
+{
+	const BodyHeld held = body_held();
+	*out = {held.move[0], held.move[1], held.move[2], held.time, held.moved, held.failed};
+	return held.on ? 1 : 0;
+}
 uint32_t HostLevelSignature() { return collision_signature(); }
 uint32_t HostGameFile(uint32_t hash, const uint8_t** out)
 {
@@ -533,6 +540,7 @@ const GeTasHost kHost{
 	HostTurnDrawnView,
 	HostSetDrawnCamera,
 	HostMovingItems,
+	HostBodyHeld,
 };
 
 void Shutdown()
