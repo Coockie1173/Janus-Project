@@ -162,7 +162,7 @@ void click(float x, float y) {
     if (i < 0) return;
     g_row = i;
     Row& r = g_pages[g_page].rows[i];
-    if (r.options || r.select || !r.adjust) { select(); return; }
+    if (r.options || (r.select && !r.slide) || !r.adjust) { select(); return; }
     if (r.slide) { //on the track the knob jumps to the mouse and follows it
         if (x >= g_layout.x(kSliderLeft) - 12 * g_layout.u && x <= g_layout.x(slider_right(r)) + 12 * g_layout.u) {
             g_dragging = i;
@@ -400,11 +400,12 @@ std::string settings_key_name(const char* id) {
     return {};
 }
 
-void settings_row(int page, const char* label, const char* hint, std::function<std::string()> value, std::function<void(int)> adjust, std::function<void()> select) {
+void settings_row(int page, const char* label, const char* hint, std::function<std::string()> value, std::function<void(int)> adjust, std::function<void()> select,
+	std::function<float()> slider, std::function<void(float)> slide) {
 #ifdef GE_IMGUI
-    g_addedRows.push_back({page, label, hint, std::move(value), std::move(adjust), std::move(select)});
+    g_addedRows.push_back({page, label, hint, std::move(value), std::move(adjust), std::move(select), std::move(slider), std::move(slide)});
 #else
-    (void)page, (void)label, (void)hint, (void)value, (void)adjust, (void)select;
+    (void)page, (void)label, (void)hint, (void)value, (void)adjust, (void)select, (void)slider, (void)slide;
 #endif
 }
 

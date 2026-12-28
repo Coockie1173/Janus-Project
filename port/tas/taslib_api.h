@@ -7,7 +7,7 @@
 #define GE_TASLIB_API_H
 #include <stdint.h>
 
-#define GE_TAS_API_VERSION 19
+#define GE_TAS_API_VERSION 20
 
 #ifdef _WIN32
 #define GE_TAS_EXPORT __declspec(dllexport)
@@ -260,6 +260,10 @@ typedef struct GeTasHost
 
 	//api 19: how the local player's body is being moved. 0: a step a frame
 	int (*BodyHeld)(GeBodyHeld* out);
+
+	//api 20: MenuRow drawn as a slider: at is where its knob is (0..1), slide the knob dragged there by the mouse
+	void (*MenuSlider)(int page, const char* label, const char* hint, const char* (*value)(void* user), void (*adjust)(void* user, int dir),
+		void (*select)(void* user), float (*at)(void* user), void (*slide)(void* user, float to), void* user);
 } GeTasHost;
 
 //what the library gives back, any callback can be null

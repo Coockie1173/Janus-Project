@@ -393,6 +393,9 @@ void build_pages() {
 		r.value = a.value;
 		r.adjust = a.adjust;
 		r.select = a.select;
+		r.slider = a.slider;
+		r.slide = a.slide;
+		if (a.slider) r.number = 72; //room for "100%"
 		g_pages[a.page].rows.push_back(r);
 	}
 	for (size_t i = 0; i < g_addedKeys.size(); ++i)

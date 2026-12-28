@@ -367,6 +367,16 @@ void HostMenuRow(int page, const char* label, const char* hint, const char* (*va
 		adjust ? std::function<void(int)>([adjust, user](int d) { adjust(user, d); }) : nullptr,
 		select ? std::function<void()>([select, user] { select(user); }) : nullptr);
 }
+void HostMenuSlider(int page, const char* label, const char* hint, const char* (*value)(void*), void (*adjust)(void*, int), void (*select)(void*),
+	float (*at)(void*), void (*slide)(void*, float), void* user)
+{
+	settings_row(page, label, hint,
+		[value, user] { const char* v = value(user); return std::string(v ? v : ""); },
+		[adjust, user](int d) { adjust(user, d); },
+		select ? std::function<void()>([select, user] { select(user); }) : nullptr,
+		[at, user] { return at(user); },
+		[slide, user](float to) { slide(user, to); });
+}
 void HostMenuKey(int page, const char* id, const char* label, const char* hint, const char* otherwise)
 {
 	settings_key(page, id, label, hint, nullptr, otherwise ? otherwise : "");
@@ -541,6 +551,7 @@ const GeTasHost kHost{
 	HostSetDrawnCamera,
 	HostMovingItems,
 	HostBodyHeld,
+	HostMenuSlider,
 };
 
 void Shutdown()

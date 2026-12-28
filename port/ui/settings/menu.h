@@ -48,7 +48,7 @@ NextStart& next_start();
 struct AddedKey { int page; std::string launch, label, hint, key; void (*pressed)(); };
 inline std::vector<AddedKey> g_addedKeys;
 //rows other files add as they are (settings_row): not settings of the game's, not in a hotkey's list
-struct AddedRow { int page; std::string label, hint; std::function<std::string()> value; std::function<void(int)> adjust; std::function<void()> select; };
+struct AddedRow { int page; std::string label, hint; std::function<std::string()> value; std::function<void(int)> adjust; std::function<void()> select; std::function<float()> slider; std::function<void(float)> slide; };
 inline std::vector<AddedRow> g_addedRows;
 void save_launch_settings();
 

@@ -12,8 +12,9 @@ int settings_page(const char* title, const char* about); //a page of switches an
 void settings_toggle(int page, const char* id, const char* label, const char* hint, bool (*get)(), void (*set)(bool));
 void settings_key(int page, const char* id, const char* label, const char* hint, void (*pressed)(), const char* otherwise = ""); //a key to choose on the page, pressed with the menu closed it calls pressed (may be null); otherwise: its key until one is chosen
 std::string settings_key_name(const char* id); //the key chosen on an added key's row, empty for none
-//a row of another file's, in the order added: value (none for a row only selected), adjust (left -1, right +1), select (Enter); any may be empty
-void settings_row(int page, const char* label, const char* hint, std::function<std::string()> value, std::function<void(int)> adjust, std::function<void()> select);
+//a row of another file's, in the order added: value (none for a row only selected), adjust (left -1, right +1), select (Enter); any may be empty. a slider has slider (where its knob is, 0..1) and slide (dragged there) too
+void settings_row(int page, const char* label, const char* hint, std::function<std::string()> value, std::function<void(int)> adjust, std::function<void()> select,
+	std::function<float()> slider = {}, std::function<void(float)> slide = {});
 void settings_say(const std::string& text); //a line at the top for a moment
 void save_settings(); //the settings file is written
 const char* settings_cheat_off(const std::string& id); //a setting of the Cheats page (or its Triggers page): its off value, "" for none of its own, null for any other
