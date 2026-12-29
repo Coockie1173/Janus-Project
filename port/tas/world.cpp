@@ -3,7 +3,8 @@
 //
 //things: the world's +0xA4 has its lists of items (port/cheats/collision.cpp): what a body may touch at +8,
 //all of them at +0. a node's +4 is the next, +8 the item, the item's body at +0x158 (bit 8 of its flags at +8:
-//not collided with), its place at +0xF8. a person is an item whose body's shape comes from fn_800F24E0
+//not collided with), its place at +0xF8. a person's body has its shape from fn_800F24E0, but so has a breakable's, some objects'
+//and the camera's: a person is one whose handler (+0x154) is an XItemHandler_Character too
 //a ray at one: fn_802D0250 makes the ray, fn_80303110 (the thing, its parent's matrix, the ray) runs it, the
 //byte at the ray's +0xD4 says it hit
 //edges: a list in the level's file (docs/STATUS.md, "What the player vaults over is a list of edges"), asked
@@ -19,8 +20,11 @@
 //13 parts, the head a sphere of 0.153
 #include "tas/tas.h"
 #include "tas/taslib_api.h"
+#include "cheats/cheats.h"
 #include "ge.h"
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace ge
 {
@@ -29,6 +33,7 @@ namespace
 const uint32_t kWorld = 0x805F4CCC, kItems = 0xA4, kAllItems = 0x0, kTouched = 0x8;
 const uint32_t kItemBody = 0x158, kItemPlace = 0xF8, kBodyFlags = 0x8, kBodyNoTouch = 0x8;
 const uint32_t kBodyShapeFn = 0x24, kPersonShape = 0x800F24E0;
+const uint32_t kItemHandler = 0x154, kClassCharacter = 0x8053F9F8, kClassCamera = 0x8054D378;
 const uint32_t kMakeRay = 0x802D0250, kTraceThing = 0x80303110, kRayHit = 0xD4;
 const uint32_t kQueryLevel = 0x8027D770, kQueryThings = 0x8032E670, kQueryFree = 0x8002B770;
 const uint32_t kQueryFirst = 0x20, kQueryCount = 0x28, kQueryTag = 0x400;
@@ -107,11 +112,16 @@ uint32_t level_things(GeThing* out, uint32_t max)
 	const auto add = [&](uint32_t item, int32_t kind) {
 		if (count < max) out[count++] = { item, kind, ldf(item + kItemPlace), ldf(item + kItemPlace + 4), ldf(item + kItemPlace + 8) };
 	};
-	Items(kTouched, [&](uint32_t item, uint32_t) { add(item, GE_THING_SOLID); });
+	static std::vector<uint32_t> touched;
+	touched.clear();
+	Items(kTouched, [&](uint32_t item, uint32_t) { add(item, GE_THING_SOLID); touched.push_back(item); });
 	const uint32_t ctrl = local_controller(), mine = ctrl ? ld32(ctrl + 4) : 0;
 	Items(kAllItems, [&](uint32_t item, uint32_t body) {
 		const uint32_t vtable = body ? ld32(body) : 0;
-		if (item != mine && guest_ptr(vtable) && ld32(vtable + kBodyShapeFn) == kPersonShape) add(item, GE_THING_PERSON);
+		if (item == mine || !guest_ptr(vtable) || ld32(vtable + kBodyShapeFn) != kPersonShape) return;
+		const uint32_t cls = handler_class(ld32(item + kItemHandler));
+		if (class_is(cls, kClassCharacter)) add(item, GE_THING_PERSON);
+		else if (cls != kClassCamera && std::find(touched.begin(), touched.end(), item) == touched.end()) add(item, GE_THING_LOOSE);
 	});
 	return count;
 }

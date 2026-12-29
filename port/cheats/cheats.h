@@ -50,6 +50,8 @@ bool stamina(Stamina& s); //the local player's as of its last update, false with
 
 //stealth.cpp
 void install_stealth();
+uint32_t handler_class(uint32_t handler); //what a thing's handler (+0x154) is: its class, 0 unknown
+bool class_is(uint32_t cls, uint32_t base); //base, or one made from it
 bool invisible_enemies(); //cheat, the campaign's enemies aren't drawn
 void set_invisible_enemies(bool on);
 void stealth_things(uint32_t world, bool before); //around ge_draw_things (zones.cpp)

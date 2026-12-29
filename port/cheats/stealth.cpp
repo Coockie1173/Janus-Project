@@ -22,17 +22,8 @@
 
 namespace ge
 {
-namespace
-{
-const uint32_t kThingHandler = 0x154, kThingFlags = 0xC, kThingShown = 1;
-const uint32_t kClassNpc = 0x8053D160, kClassArmed = 0x8053C9F0, kClassEnemy = 0x8053CCE0, kClassDog = 0x8053E608;
-
-std::atomic<bool> g_enemies{false};
-bool g_trace = false;
-std::vector<uint32_t> g_hidden; //the things ge_draw_things has with bit 0 cleared
-
 //a handler's class descriptor, 0 when its GetClass isn't the usual three instructions
-uint32_t ClassOf(uint32_t handler)
+uint32_t handler_class(uint32_t handler)
 {
 	if (!guest_ptr(handler) || !guest_ptr(ld32(handler))) return 0;
 	const uint32_t get = ld32(ld32(handler) + 8);
@@ -42,17 +33,26 @@ uint32_t ClassOf(uint32_t handler)
 	return ((hi & 0xFFFF) << 16) + (uint32_t)(int32_t)(int16_t)(lo & 0xFFFF);
 }
 
-bool IsA(uint32_t cls, uint32_t base)
+bool class_is(uint32_t cls, uint32_t base)
 {
 	for (int depth = 0; guest_ptr(cls) && depth < 16; ++depth, cls = ld32(cls))
 		if (cls == base) return true;
 	return false;
 }
 
+namespace
+{
+const uint32_t kThingHandler = 0x154, kThingFlags = 0xC, kThingShown = 1;
+const uint32_t kClassNpc = 0x8053D160, kClassArmed = 0x8053C9F0, kClassEnemy = 0x8053CCE0, kClassDog = 0x8053E608;
+
+std::atomic<bool> g_enemies{false};
+bool g_trace = false;
+std::vector<uint32_t> g_hidden; //the things ge_draw_things has with bit 0 cleared
+
 bool Enemy(uint32_t handler)
 {
-	const uint32_t cls = ClassOf(handler);
-	return cls == kClassArmed || IsA(cls, kClassEnemy) || IsA(cls, kClassDog);
+	const uint32_t cls = handler_class(handler);
+	return cls == kClassArmed || class_is(cls, kClassEnemy) || class_is(cls, kClassDog);
 }
 
 bool Campaign() { return !multiplayer_game(); }
@@ -79,7 +79,7 @@ void stealth_things(uint32_t world, bool before)
 			if (!Enemy(ld32(thing + kThingHandler))) continue;
 			const uint32_t now = ld16(thing + kThingFlags) << 8 | (ld8(thing + 0x169) & ~2u);
 			if (said[thing] != now && (said[thing] = now))
-				rt_log("stealth: enemy %08X (class %08X) flags %04X, hidden by %u, at %.2f %.2f %.2f, level time %.2f", thing, ClassOf(ld32(thing + kThingHandler)), ld16(thing + kThingFlags), ld8(thing + 0x168),
+				rt_log("stealth: enemy %08X (class %08X) flags %04X, hidden by %u, at %.2f %.2f %.2f, level time %.2f", thing, handler_class(ld32(thing + kThingHandler)), ld16(thing + kThingFlags), ld8(thing + 0x168),
 					ldf(thing + 0xF8), ldf(thing + 0xFC), ldf(thing + 0x100), ldf(0x805C963C));
 		}
 	}

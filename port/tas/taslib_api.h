@@ -114,8 +114,9 @@ typedef struct GeMeshZones
 	uint32_t first, count, map; //its corners, the map in the world's list
 	uint32_t zones[8]; //a bit each, of the 256 a map can have
 } GeMeshZones;
-//what a body may touch that isn't the level (a door, a crate, a barrier), and people
-enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1 };
+//what a body may touch that isn't the level (a door, a crate, a barrier), people, and what's there to be shot but not touched (panes,
+//bottles). each once
+enum { GE_THING_SOLID = 0, GE_THING_PERSON = 1, GE_THING_LOOSE = 2 };
 typedef struct GeThing
 {
 	uint32_t item;
