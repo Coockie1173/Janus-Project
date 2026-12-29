@@ -51,6 +51,11 @@ inline std::vector<AddedKey> g_addedKeys;
 struct AddedRow { int page; std::string label, hint; std::function<std::string()> value; std::function<void(int)> adjust; std::function<void()> select; std::function<float()> slider; std::function<void(float)> slide; };
 inline std::vector<AddedRow> g_addedRows;
 void save_launch_settings();
+using LaunchValues = std::vector<std::pair<std::string, std::string>>; //names in the launcher's file, what they're at
+LaunchValues launch_values();
+void start_launch_values(); //as the run starts, before anything's changed
+void lib_changed_values(const LaunchValues& before); //TASLib changed something: what's different now isn't the player's
+void player_changed_values(); //and the player: what isn't as TASLib left it is theirs again
 
 //the key file's [Classic Controller] section, by name
 struct KeyFile {

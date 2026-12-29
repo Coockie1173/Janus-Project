@@ -2,10 +2,11 @@
 //runtime's key file, only its [Classic Controller] lines
 
 #include "ui/settings/menu.h"
-#include "tas/tas.h"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <sstream>
 
 namespace ge::menu
@@ -52,8 +53,6 @@ NextStart& next_start() {
 }
 
 //the launcher's file, LAUNCH_NAME="value" lines. other lines are kept
-//in TAS mode (lib_steering) a movie's settings and the ones changed while it's made are the run's,
-//not the player's: only the keys chosen in the menu are written then
 void write_launch_values(const std::vector<std::pair<std::string, std::string>>& values) {
     //a run that left the saved settings out (GE_SAVED_SETTINGS=0, the scripted ones) doesn't write over them either
     const char* use = std::getenv("GE_SAVED_SETTINGS");
@@ -70,13 +69,15 @@ void write_launch_values(const std::vector<std::pair<std::string, std::string>>&
     if (!write_lines(GE_SETTINGS_FILE, lines)) rt_log("goldeneye: settings not saved: cannot write %s", GE_SETTINGS_FILE);
 }
 
-void save_launch_settings() {
-    if (lib_steering()) {
-        std::vector<std::pair<std::string, std::string>> keys;
-        for (const AddedKey& k : g_addedKeys) keys.push_back({k.launch, k.key});
-        write_launch_values(keys);
-        return;
-    }
+//what TASLib set (a movie's settings) is the run's, not the player's: left out of the file for as long as it stands. all else
+//is written, in TAS mode too: a switch turned on there used to be off again at the next start
+std::map<std::string, std::string> g_libValues; //by its name in the file, as the library left it
+//only what was changed since the start is written: a run that never read the file (started with a game folder, not by the launcher)
+//would put its defaults over everything else in it
+std::map<std::string, std::string> g_fileValues; //as the run started, then as written
+std::mutex g_libValuesMx; //both
+
+LaunchValues launch_values() {
     char fov_text[16], mouse_text[16], ads_fov_text[16], ads_sens_text[16];
     std::snprintf(fov_text, sizeof fov_text, "%.0f", fov());
     std::snprintf(mouse_text, sizeof mouse_text, "%.2f", mouse_sens());
@@ -142,6 +143,39 @@ void save_launch_settings() {
     values.push_back({"LAUNCH_GXTHREAD", next.gx_thread ? "1" : "0"});
     values.push_back({"LAUNCH_UPDATECHECK", next.update_check ? "1" : "0"});
     if (g_fps_changed) values.push_back({"LAUNCH_FPS", std::to_string(fps_limit())}); //"auto" stays until it's changed
+    return values;
+}
+
+void lib_changed_values(const LaunchValues& before) {
+    const LaunchValues now = launch_values();
+    std::lock_guard<std::mutex> lk(g_libValuesMx);
+    if (g_fileValues.empty()) g_fileValues.insert(before.begin(), before.end()); //before the menu was there
+    for (size_t i = 0; i < now.size() && i < before.size(); ++i)
+        if (now[i] != before[i]) g_libValues[now[i].first] = now[i].second;
+}
+
+void player_changed_values() {
+    std::lock_guard<std::mutex> lk(g_libValuesMx);
+    if (g_libValues.empty()) return;
+    for (const auto& [name, value] : launch_values())
+        if (const auto it = g_libValues.find(name); it != g_libValues.end() && it->second != value) g_libValues.erase(it);
+}
+
+void start_launch_values() {
+    std::lock_guard<std::mutex> lk(g_libValuesMx);
+    for (const auto& [name, value] : launch_values()) g_fileValues.emplace(name, value);
+}
+
+void save_launch_settings() {
+    player_changed_values();
+    LaunchValues values = launch_values();
+    std::lock_guard<std::mutex> lk(g_libValuesMx);
+    std::erase_if(values, [](const auto& v) {
+        const auto it = g_fileValues.find(v.first);
+        return g_libValues.count(v.first) != 0 || (it != g_fileValues.end() && it->second == v.second);
+    });
+    if (values.empty()) return;
+    for (const auto& [name, value] : values) g_fileValues[name] = value;
     write_launch_values(values);
 }
 

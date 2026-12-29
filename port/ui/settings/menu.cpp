@@ -427,6 +427,7 @@ bool menu_event(const SDL_Event* e);
 void settings_init() {
     g_font = menu_font_add(ImGui::GetIO().Fonts);
     if (g_settings.empty()) build_pages(); //once: settings_values may have built them already
+    start_launch_values();
     std::atexit([] { if (g_dirty) save_launch_settings(); }); //a change made with the menu still up
     LoadHotkeys();
     g_hotkeysChanged = true;
@@ -438,6 +439,12 @@ void settings_init() {
     }
 }
 
+//what it changes is the player's, a setting TASLib had set too
+static bool PlayersEvent(const SDL_Event* e) {
+    const bool taken = menu_event(e);
+    if (g_dirty) player_changed_values();
+    return taken;
+}
 //true for the events the menu takes: while it's up that's every key except the window's own
 //(fullscreen, the GX trace), the mouse and the pads' buttons
 bool settings_event(const SDL_Event* e) {
@@ -461,7 +468,7 @@ bool settings_event(const SDL_Event* e) {
         return true;
     }
     if (!g_open) return e->type == SDL_EVENT_KEY_DOWN && (AddedKeyDown(e->key) | HotkeyDown(e->key));
-    bool taken = menu_event(e);
+    bool taken = PlayersEvent(e);
     RefreshHotkeyPages();
     RefreshTriggerPage();
     return taken;
@@ -572,15 +579,14 @@ void settings_cheats_off() {
     }
     g_dirty = dirty;
 }
-//one of them set by TASLib: not written to the launcher's file
-bool settings_apply(const std::string& id, const std::string& text) {
+static bool ApplyValue(const std::string& id, const std::string& text) {
     const float value = (float)std::atof(text.c_str());
     if (id == "custom") return set_custom_values(text, custom_always());
     if (id == "custom_always") return set_custom_values(custom_values(), value != 0);
     int m = 0, p = 0;
     if (std::sscanf(id.c_str(), "skip.%d.%d", &m, &p) == 2) {
         if (m < 0 || m >= skip_missions() || p < 0 || p >= kSkipParts || !skip_exists(m, p)) return false;
-        set_skip_on(m, p, value != 0);
+        if (skip_on(m, p) != (value != 0)) set_skip_on(m, p, value != 0);
         return true;
     }
     if (g_settings.empty()) build_pages();
@@ -591,6 +597,14 @@ bool settings_apply(const std::string& id, const std::string& text) {
     s->set(value);
     g_dirty = dirty;
     g_fps_changed = fpsChanged;
+    return true;
+}
+//one of them set by TASLib: not written to the launcher's file
+bool settings_apply(const std::string& id, const std::string& text) {
+    if (g_settings.empty()) build_pages();
+    const LaunchValues before = launch_values();
+    if (!ApplyValue(id, text)) return false;
+    lib_changed_values(before);
     return true;
 }
 //with --no-video the overlay never draws, so the game's frame sets a recording's hotkeys
