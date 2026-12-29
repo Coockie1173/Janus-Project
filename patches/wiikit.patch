@@ -2020,10 +2020,17 @@ index 6709dd6..8af3664 100644
 +// may have it open): [at, at + size) of it is the parts in order, zeros after them. They must fit
 +bool disc_rewrite(const char* name, uint64_t at, uint64_t size, const std::vector<DiscPart>& parts);
 diff --git a/runtime/gl.h b/runtime/gl.h
-index 3d2da4e..2319b53 100644
+index 3d2da4e..d3ef8a4 100644
 --- a/runtime/gl.h
 +++ b/runtime/gl.h
-@@ -6,6 +6,7 @@
+@@ -1,11 +1,13 @@
+ // wiikit runtime — the OpenGL 4.5 core functions the renderer uses, loaded
+-// through SDL (video.cpp defines them and gl_load fills them in).
++// through SDL (glcompat.cpp defines them and gl_load fills them in, with
++// stand-ins on a context that has less).
+ #pragma once
+ #include <GL/glcorearb.h>
+ 
  #define WIIKIT_GL_FUNCS(X)                                                                          \
      X(PFNGLGETERRORPROC, glGetError)                                                                \
      X(PFNGLGETSTRINGPROC, glGetString)                                                              \
@@ -2031,7 +2038,7 @@ index 3d2da4e..2319b53 100644
      X(PFNGLENABLEPROC, glEnable)                                                                    \
      X(PFNGLDISABLEPROC, glDisable)                                                                  \
      X(PFNGLVIEWPORTPROC, glViewport)                                                                \
-@@ -48,17 +49,29 @@
+@@ -48,17 +50,29 @@
      X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation)                                            \
      X(PFNGLPROGRAMUNIFORM1IPROC, glProgramUniform1i)                                                \
      X(PFNGLPROGRAMUNIFORM4IPROC, glProgramUniform4i)                                                \
@@ -2061,7 +2068,7 @@ index 3d2da4e..2319b53 100644
      X(PFNGLVERTEXARRAYVERTEXBUFFERPROC, glVertexArrayVertexBuffer)                                  \
      X(PFNGLVERTEXARRAYELEMENTBUFFERPROC, glVertexArrayElementBuffer)                                \
      X(PFNGLENABLEVERTEXARRAYATTRIBPROC, glEnableVertexArrayAttrib)                                  \
-@@ -67,6 +80,8 @@
+@@ -67,6 +81,8 @@
      X(PFNGLVERTEXARRAYATTRIBBINDINGPROC, glVertexArrayAttribBinding)                                \
      X(PFNGLCREATETEXTURESPROC, glCreateTextures)                                                    \
      X(PFNGLTEXTURESTORAGE2DPROC, glTextureStorage2D)                                                \
@@ -2070,7 +2077,7 @@ index 3d2da4e..2319b53 100644
      X(PFNGLTEXTURESUBIMAGE2DPROC, glTextureSubImage2D)                                              \
      X(PFNGLTEXTUREPARAMETERIPROC, glTextureParameteri)                                              \
      X(PFNGLBINDTEXTUREUNITPROC, glBindTextureUnit)                                                  \
-@@ -81,6 +96,7 @@
+@@ -81,6 +97,7 @@
      X(PFNGLNAMEDFRAMEBUFFERTEXTUREPROC, glNamedFramebufferTexture)                                  \
      X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)                                                  \
      X(PFNGLBLITNAMEDFRAMEBUFFERPROC, glBlitNamedFramebuffer)                                        \
@@ -2078,6 +2085,455 @@ index 3d2da4e..2319b53 100644
      X(PFNGLCHECKNAMEDFRAMEBUFFERSTATUSPROC, glCheckNamedFramebufferStatus)
  
  #define WIIKIT_GL_DECLARE(T, n) extern T n;
+diff --git a/runtime/glcompat.cpp b/runtime/glcompat.cpp
+new file mode 100644
+index 0000000..38a0047
+--- /dev/null
++++ b/runtime/glcompat.cpp
+@@ -0,0 +1,396 @@
++// wiikit runtime — the renderer on less than OpenGL 4.5.
++//
++// The renderer is written for 4.5. A context that has less gets the same picture another way:
++//   - no direct state access: the same calls, made by binding the object, editing it and binding
++//     back what was there. Textures are edited on a unit nothing is drawn with;
++//   - no persistent mapping: the rings are plain memory, what was written goes over before a draw;
++//   - no glClipControl: the vertex shader turns z from 0..w into -w..w;
++//   - no storage buffers in vertex shaders: no version up to 4.6 promises them, and AMD's
++//     TeraScale 2 cards (Radeon HD 5000/6000) have them in fragment and compute shaders only,
++//     with a 4.4 or 4.5 driver. No program of the game's linked there: sound, menus of the
++//     port's, a black picture. The ring is read as a texture buffer then, in both stages.
++// The shaders are changed as text just before they're compiled (gl_shader): the generator, the
++// kept sources (src_*.glsl) and their hashes are the same for everyone.
++// WIIKIT_GL=4.3 (or 4.4) does as if the context had no more than that, WIIKIT_NO_SSBO=1 only the last.
++#include "glcompat.h"
++#include <SDL3/SDL.h>
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <string_view>
++#include <unordered_map>
++#include "rt.h"
++
++#define WIIKIT_GL_DEFINE(T, n) T n = nullptr;
++WIIKIT_GL_FUNCS(WIIKIT_GL_DEFINE)
++#undef WIIKIT_GL_DEFINE
++
++GlCaps gl_caps;
++const int GL_VERSIONS[] = {450, 440, 430, 0};
++
++namespace {
++
++// ---- what the context has -----------------------------------------------------------------------
++int version_cap() {                                // WIIKIT_GL, 0 without
++    static const int cap = [] {
++        const char* s = std::getenv("WIIKIT_GL");
++        return s ? std::max(430, (int)std::lround(std::atof(s) * 100)) : 0;
++    }();
++    return cap;
++}
++
++#define WIIKIT_GL_OLD(X)                                                       \
++    X(PFNGLGETSTRINGIPROC, GetStringi)                                         \
++    X(PFNGLACTIVETEXTUREPROC, ActiveTexture)                                   \
++    X(PFNGLGENTEXTURESPROC, GenTextures)                                       \
++    X(PFNGLBINDTEXTUREPROC, BindTexture)                                       \
++    X(PFNGLTEXSTORAGE2DPROC, TexStorage2D)                                     \
++    X(PFNGLTEXSTORAGE2DMULTISAMPLEPROC, TexStorage2DMultisample)               \
++    X(PFNGLTEXSUBIMAGE2DPROC, TexSubImage2D)                                   \
++    X(PFNGLTEXPARAMETERIPROC, TexParameteri)                                   \
++    X(PFNGLGETTEXIMAGEPROC, GetTexImage)                                       \
++    X(PFNGLTEXBUFFERPROC, TexBuffer)                                           \
++    X(PFNGLGENSAMPLERSPROC, GenSamplers)                                       \
++    X(PFNGLGENBUFFERSPROC, GenBuffers)                                         \
++    X(PFNGLBINDBUFFERPROC, BindBuffer)                                         \
++    X(PFNGLBUFFERDATAPROC, BufferData)                                         \
++    X(PFNGLBUFFERSUBDATAPROC, BufferSubData)                                   \
++    X(PFNGLMAPBUFFERRANGEPROC, MapBufferRange)                                 \
++    X(PFNGLUNMAPBUFFERPROC, UnmapBuffer)                                       \
++    X(PFNGLGENFRAMEBUFFERSPROC, GenFramebuffers)                               \
++    X(PFNGLFRAMEBUFFERTEXTUREPROC, FramebufferTexture)                         \
++    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus)                 \
++    X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays)                               \
++    X(PFNGLBINDVERTEXBUFFERPROC, BindVertexBuffer)                             \
++    X(PFNGLENABLEVERTEXATTRIBARRAYPROC, EnableVertexAttribArray)               \
++    X(PFNGLVERTEXATTRIBFORMATPROC, VertexAttribFormat)                         \
++    X(PFNGLVERTEXATTRIBIFORMATPROC, VertexAttribIFormat)                       \
++    X(PFNGLVERTEXATTRIBBINDINGPROC, VertexAttribBinding)
++struct Old {
++#define X(T, n) T n;
++    WIIKIT_GL_OLD(X)
++#undef X
++    PFNGLBUFFERSTORAGEPROC BufferStorage;          // 4.4, or its extension
++} old{};
++
++constexpr GLuint EDIT_UNIT = 15, RING_UNIT = 8;    // (the game's maps are 0 to 7; the ring's two views 8 and 9)
++
++GLint get(GLenum what) { GLint v = 0; glGetIntegerv(what, &v); return v; }
++
++bool has_extension(const char* name) {
++    for (GLint i = 0, n = get(GL_NUM_EXTENSIONS); i < n; ++i)
++        if (const char* e = (const char*)old.GetStringi(GL_EXTENSIONS, (GLuint)i); e && !std::strcmp(e, name)) return true;
++    return false;
++}
++
++// ---- 4.5's calls by name, with 4.3's ------------------------------------------------------------
++std::unordered_map<GLuint, GLenum> tex_target;     // the ones that aren't 2D
++GLenum edit(GLuint tex) {
++    auto it = tex_target.find(tex);
++    GLenum target = it == tex_target.end() ? GL_TEXTURE_2D : it->second;
++    old.ActiveTexture(GL_TEXTURE0 + EDIT_UNIT);
++    old.BindTexture(target, tex);
++    return target;
++}
++void APIENTRY create_textures(GLenum target, GLsizei n, GLuint* t) {
++    old.GenTextures(n, t);
++    for (GLsizei i = 0; i < n; ++i) {
++        if (target == GL_TEXTURE_2D) tex_target.erase(t[i]);   // (names come again after a delete)
++        else tex_target[t[i]] = target;
++        edit(t[i]);
++    }
++}
++void APIENTRY texture_storage(GLuint t, GLsizei levels, GLenum fmt, GLsizei w, GLsizei h) {
++    old.TexStorage2D(edit(t), levels, fmt, w, h);
++}
++void APIENTRY texture_storage_ms(GLuint t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h, GLboolean fixed) {
++    old.TexStorage2DMultisample(edit(t), samples, fmt, w, h, fixed);
++}
++void APIENTRY texture_sub_image(GLuint t, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, const void* p) {
++    old.TexSubImage2D(edit(t), level, x, y, w, h, fmt, type, p);
++}
++void APIENTRY texture_parameter(GLuint t, GLenum what, GLint v) { old.TexParameteri(edit(t), what, v); }
++void APIENTRY get_texture_image(GLuint t, GLint level, GLenum fmt, GLenum type, GLsizei, void* p) {
++    old.GetTexImage(edit(t), level, fmt, type, p);
++}
++void APIENTRY bind_texture_unit(GLuint unit, GLuint t) {   // (only 2D ones are drawn with)
++    old.ActiveTexture(GL_TEXTURE0 + unit);
++    old.BindTexture(GL_TEXTURE_2D, t);
++}
++
++// buffers are edited where nothing else is bound: GL_COPY_WRITE_BUFFER
++void APIENTRY create_buffers(GLsizei n, GLuint* b) {
++    old.GenBuffers(n, b);
++    for (GLsizei i = 0; i < n; ++i) old.BindBuffer(GL_COPY_WRITE_BUFFER, b[i]);
++}
++void APIENTRY buffer_data(GLuint b, GLsizeiptr n, const void* p, GLenum usage) {
++    old.BindBuffer(GL_COPY_WRITE_BUFFER, b);
++    old.BufferData(GL_COPY_WRITE_BUFFER, n, p, usage);
++}
++void APIENTRY buffer_storage(GLuint b, GLsizeiptr n, const void* p, GLbitfield flags) {
++    old.BindBuffer(GL_COPY_WRITE_BUFFER, b);
++    if (gl_caps.storage) old.BufferStorage(GL_COPY_WRITE_BUFFER, n, p, flags);
++    else old.BufferData(GL_COPY_WRITE_BUFFER, n, p, GL_DYNAMIC_DRAW);
++}
++void APIENTRY buffer_sub_data(GLuint b, GLintptr off, GLsizeiptr n, const void* p) {
++    old.BindBuffer(GL_COPY_WRITE_BUFFER, b);
++    old.BufferSubData(GL_COPY_WRITE_BUFFER, off, n, p);
++}
++void* APIENTRY map_buffer(GLuint b, GLintptr off, GLsizeiptr n, GLbitfield flags) {
++    old.BindBuffer(GL_COPY_WRITE_BUFFER, b);
++    return old.MapBufferRange(GL_COPY_WRITE_BUFFER, off, n, flags);
++}
++
++struct FboKept {                                   // what's bound, back at the end
++    GLuint draw = (GLuint)get(GL_DRAW_FRAMEBUFFER_BINDING), read = (GLuint)get(GL_READ_FRAMEBUFFER_BINDING);
++    ~FboKept() {
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
++    }
++};
++void APIENTRY create_framebuffers(GLsizei n, GLuint* f) {
++    FboKept kept;
++    old.GenFramebuffers(n, f);
++    for (GLsizei i = 0; i < n; ++i) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, f[i]);
++}
++void APIENTRY framebuffer_texture(GLuint f, GLenum at, GLuint t, GLint level) {
++    FboKept kept;
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, f);
++    old.FramebufferTexture(GL_DRAW_FRAMEBUFFER, at, t, level);
++}
++GLenum APIENTRY framebuffer_status(GLuint f, GLenum target) {
++    FboKept kept;
++    glBindFramebuffer(target, f);
++    return old.CheckFramebufferStatus(target);
++}
++void APIENTRY blit_framebuffer(GLuint src, GLuint dst, GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0,
++                               GLint dx1, GLint dy1, GLbitfield mask, GLenum filter) {
++    FboKept kept;
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst);
++    glBlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter);
++}
++
++struct VaoKept {
++    GLuint was = (GLuint)get(GL_VERTEX_ARRAY_BINDING);
++    explicit VaoKept(GLuint vao) { glBindVertexArray(vao); }
++    ~VaoKept() { glBindVertexArray(was); }
++};
++void APIENTRY create_vertex_arrays(GLsizei n, GLuint* v) {
++    old.GenVertexArrays(n, v);
++    for (GLsizei i = 0; i < n; ++i) VaoKept kept(v[i]);
++}
++void APIENTRY vao_vertex_buffer(GLuint v, GLuint at, GLuint b, GLintptr off, GLsizei stride) {
++    VaoKept kept(v);
++    old.BindVertexBuffer(at, b, off, stride);
++}
++void APIENTRY vao_element_buffer(GLuint v, GLuint b) { VaoKept kept(v); old.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, b); }
++void APIENTRY vao_enable(GLuint v, GLuint a) { VaoKept kept(v); old.EnableVertexAttribArray(a); }
++void APIENTRY vao_format(GLuint v, GLuint a, GLint n, GLenum type, GLboolean norm, GLuint off) {
++    VaoKept kept(v);
++    old.VertexAttribFormat(a, n, type, norm, off);
++}
++void APIENTRY vao_iformat(GLuint v, GLuint a, GLint n, GLenum type, GLuint off) {
++    VaoKept kept(v);
++    old.VertexAttribIFormat(a, n, type, off);
++}
++void APIENTRY vao_binding(GLuint v, GLuint a, GLuint at) { VaoKept kept(v); old.VertexAttribBinding(a, at); }
++
++void APIENTRY clip_control(GLenum, GLenum) {}      // gl_shader does it
++
++void stand_ins() {
++    if (!gl_caps.clip) glClipControl = clip_control;
++    if (gl_caps.dsa) return;
++    glCreateTextures = create_textures;
++    glTextureStorage2D = texture_storage;
++    glTextureStorage2DMultisample = texture_storage_ms;
++    glTextureSubImage2D = texture_sub_image;
++    glTextureParameteri = texture_parameter;
++    glGetTextureImage = get_texture_image;
++    glBindTextureUnit = bind_texture_unit;
++    glCreateSamplers = old.GenSamplers;
++    glCreateBuffers = create_buffers;
++    glNamedBufferData = buffer_data;
++    glNamedBufferStorage = buffer_storage;
++    glNamedBufferSubData = buffer_sub_data;
++    glMapNamedBufferRange = map_buffer;
++    glCreateFramebuffers = create_framebuffers;
++    glNamedFramebufferTexture = framebuffer_texture;
++    glCheckNamedFramebufferStatus = framebuffer_status;
++    glBlitNamedFramebuffer = blit_framebuffer;
++    glCreateVertexArrays = create_vertex_arrays;
++    glVertexArrayVertexBuffer = vao_vertex_buffer;
++    glVertexArrayElementBuffer = vao_element_buffer;
++    glEnableVertexArrayAttrib = vao_enable;
++    glVertexArrayAttribFormat = vao_format;
++    glVertexArrayAttribIFormat = vao_iformat;
++    glVertexArrayAttribBinding = vao_binding;
++}
++
++// ---- the shaders' text ----------------------------------------------------------------------------
++bool name_char(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
++
++void replace(std::string& s, std::string_view from, std::string_view to) {
++    for (size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
++}
++
++// every NAME[index] as TO(int(index)), an index with brackets of its own too
++void index_to_call(std::string& s, std::string_view name, std::string_view to) {
++    const std::string open = std::string(name) + '[';
++    for (size_t at = 0; (at = s.find(open, at)) != std::string::npos;) {
++        if (at && name_char(s[at - 1])) { at += open.size(); continue; }
++        size_t in = at + open.size(), end = in;
++        for (int depth = 1; end < s.size(); ++end) {
++            if (s[end] == '[') ++depth;
++            else if (s[end] == ']' && !--depth) break;
++        }
++        if (end == s.size()) return;
++        s.replace(end, 1, "))");
++        s.replace(at, open.size(), std::string(to) + "(int(");
++        at += to.size() + 5;                       // on inside the index
++    }
++}
++
++const char* RING_DECL = "layout(std430, binding = 0) readonly buffer Ring { uint ring[]; };";
++const char* RING_TBO = "layout(binding = 8) uniform usamplerBuffer ring_words;\n"
++                       "uint ring_at(int i) { return texelFetch(ring_words, i).r; }";
++const char* PS_DECL = "layout(std430, binding = 1) readonly buffer PSRing { PSData ps_ring[]; };";
++// PSData's fields by their place in it, in vec4s: 32 a record
++const char* PS_TBO = R"(layout(binding = 9) uniform usamplerBuffer ring_vecs;
++uniform ivec4 u_off;
++uvec4 ps_at(int i) { return texelFetch(ring_vecs, u_off.w * 32 + i); }
++ivec4 ps_reg(int i) { return ivec4(ps_at(i)); }
++ivec4 ps_konst(int i) { return ivec4(ps_at(4 + i)); }
++#define u_alpha ivec4(ps_at(8))
++vec4 ps_texdim(int i) { return uintBitsToFloat(ps_at(9 + i)); }
++ivec4 ps_indscale(int i) { return ivec4(ps_at(17 + i)); }
++ivec4 ps_indmtx(int i) { return ivec4(ps_at(21 + i)); }
++#define u_fogf uintBitsToFloat(ps_at(27))
++#define u_fogi ivec4(ps_at(28))
++vec4 ps_fogk(int i) { return uintBitsToFloat(ps_at(29 + i)); }
++)";
++
++void without_ssbo(std::string& s) {
++    if (size_t at = s.find(PS_DECL); at != std::string::npos) {
++        // the declaration, u_off's and the #defines after it, up to the first sampler
++        size_t end = s.find("layout(binding = 0)", at);
++        if (end != std::string::npos) s.replace(at, end - at, PS_TBO);
++        for (const char* n : {"reg", "konst", "texdim", "indscale", "indmtx", "fogk"})
++            index_to_call(s, std::string("u_") + n, std::string("ps_") + n);
++    }
++    if (size_t at = s.find(RING_DECL); at != std::string::npos) {
++        s.erase(at, std::strlen(RING_DECL));
++        index_to_call(s, "ring", "ring_at");
++        s.insert(at, RING_TBO);
++    }
++}
++
++}  // namespace
++
++bool gl_version_wanted(int version) { return !version_cap() || version <= version_cap(); }
++
++std::string gl_shader(GLenum type, std::string s) {
++    if (gl_caps.version < 450) replace(s, "#version 450 core", "#version 430 core");
++    if (!gl_caps.ssbo) without_ssbo(s);
++    if (!gl_caps.clip && type == GL_VERTEX_SHADER) {
++        replace(s, "void main()", "void main_zero_to_one()");
++        s += "void main() {\n    main_zero_to_one();\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n";
++    }
++    return s;
++}
++
++std::string gl_dialect() {
++    std::string d;
++    if (gl_caps.version < 450) d += " 430";
++    if (!gl_caps.ssbo) d += " tbo";
++    if (!gl_caps.clip) d += " z";
++    return d;
++}
++
++bool gl_load() {
++#define X(T, n) n = reinterpret_cast<T>(SDL_GL_GetProcAddress(#n));
++    WIIKIT_GL_FUNCS(X)
++#undef X
++    bool ok = true;
++#define X(T, n)                                                                \
++    old.n = reinterpret_cast<T>(SDL_GL_GetProcAddress("gl" #n));               \
++    if (!old.n) { rt_log("video: no gl%s", #n); ok = false; }
++    WIIKIT_GL_OLD(X)
++#undef X
++    old.BufferStorage = reinterpret_cast<PFNGLBUFFERSTORAGEPROC>(SDL_GL_GetProcAddress("glBufferStorage"));
++    if (!ok || !glGetIntegerv) return false;
++
++    // by the version and the extensions, not by which functions were found: a driver may give
++    // an address for one the context doesn't have
++    GlCaps& c = gl_caps;
++    c.version = get(GL_MAJOR_VERSION) * 100 + get(GL_MINOR_VERSION) * 10;
++    const int cap = version_cap();
++    const bool capped = cap && cap < 450;         // (the extensions of a real 4.3 context left out too)
++    if (capped) c.version = std::min(c.version, cap);
++    auto have = [&](int since, const char* ext) { return c.version >= since || (!capped && has_extension(ext)); };
++    c.dsa = have(450, "GL_ARB_direct_state_access");
++    c.storage = have(440, "GL_ARB_buffer_storage") && old.BufferStorage;
++    if (!c.storage) c.dsa = false;                 // (its glNamedBufferStorage is the other's too)
++    c.clip = have(450, "GL_ARB_clip_control");
++    const GLint vs_blocks = get(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS), fs_blocks = get(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS);
++    c.ssbo = vs_blocks >= 1 && fs_blocks >= 2 && !capped && !std::getenv("WIIKIT_NO_SSBO");
++    c.tbo_texels = get(GL_MAX_TEXTURE_BUFFER_SIZE);
++    stand_ins();
++#define X(T, n) if (!n) { rt_log("video: no %s", #n); ok = false; }
++    WIIKIT_GL_FUNCS(X)
++#undef X
++    if (c.version < 450 || !c.ssbo)
++        rt_log("video: drawn as OpenGL %d.%d: storage buffers a vertex shader %d, a fragment shader %d%s%s%s%s", c.version / 100,
++               c.version / 10 % 10, vs_blocks, fs_blocks, c.ssbo ? "" : "; texture buffers instead", c.dsa ? "" : "; objects edited bound",
++               c.storage ? "" : "; buffers not kept mapped", c.clip ? "" : "; depth range by the shaders");
++    return ok;
++}
++
++// ---- the rings --------------------------------------------------------------------------------------
++bool GlRing::make(size_t cap) {
++    glCreateBuffers(1, &buf);
++    mapped = gl_caps.storage;
++    if (mapped) {
++        const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
++        glNamedBufferStorage(buf, (GLsizeiptr)cap, nullptr, flags);
++        ptr = static_cast<uint8_t*>(glMapNamedBufferRange(buf, 0, (GLsizeiptr)cap, flags));
++    } else {
++        glNamedBufferData(buf, (GLsizeiptr)cap, nullptr, GL_DYNAMIC_DRAW);
++        ptr = static_cast<uint8_t*>(std::calloc(cap, 1));
++    }
++    return ptr != nullptr;
++}
++
++void GlRing::mark(size_t off, size_t n) {
++    if (hi > lo && (off < hi || off - hi > 4096)) send();      // somewhere else in the ring: not one piece
++    if (hi == lo) lo = off;
++    hi = off + n;
++}
++
++// Never waits: the renderer's fences see to it that the GPU is done with the quarter written.
++void GlRing::send() {
++    const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT;
++    old.BindBuffer(GL_COPY_WRITE_BUFFER, buf);
++    void* to = old.MapBufferRange(GL_COPY_WRITE_BUFFER, (GLintptr)lo, (GLsizeiptr)(hi - lo), flags);
++    bool ok = to != nullptr;
++    if (ok) {
++        std::memcpy(to, ptr + lo, hi - lo);
++        ok = old.UnmapBuffer(GL_COPY_WRITE_BUFFER);
++    }
++    if (!ok) old.BufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)lo, (GLsizeiptr)(hi - lo), ptr + lo);
++    lo = hi = 0;
++}
++
++void gl_ring_texture(GLuint buf) {
++    GLuint t[2];
++    old.GenTextures(2, t);
++    const GLenum fmt[2] = {GL_R32UI, GL_RGBA32UI};
++    for (GLuint i = 0; i < 2; ++i) {
++        old.ActiveTexture(GL_TEXTURE0 + RING_UNIT + i);
++        old.BindTexture(GL_TEXTURE_BUFFER, t[i]);
++        old.TexBuffer(GL_TEXTURE_BUFFER, fmt[i], buf);
++        glBindSampler(RING_UNIT + i, 0);
++    }
++    old.ActiveTexture(GL_TEXTURE0);
++}
+diff --git a/runtime/glcompat.h b/runtime/glcompat.h
+new file mode 100644
+index 0000000..3a793e3
+--- /dev/null
++++ b/runtime/glcompat.h
+@@ -0,0 +1,41 @@
++// wiikit runtime — the renderer on less than OpenGL 4.5, down to 4.3 (glcompat.cpp).
++#pragma once
++#include <cstddef>
++#include <string>
++#include "gl.h"
++
++struct GlCaps {
++    int version = 0;               // 430, 440, 450...: the context's, or what WIIKIT_GL asks for
++    bool dsa = true;               // objects edited by name (4.5)
++    bool storage = true;           // buffers mapped for good (4.4)
++    bool clip = true;              // glClipControl (4.5): depth from 0 to 1 in clip space
++    bool ssbo = true;              // storage buffers in vertex shaders: 4.3 to 4.6 all let a driver have none
++    int tbo_texels = 0;            // the largest texture buffer, what's read without them
++};
++extern GlCaps gl_caps;
++
++// the versions to ask for a context of, the best first; 0 ends it
++extern const int GL_VERSIONS[];
++bool gl_version_wanted(int version);
++
++bool gl_load();                                    // every function, stand-ins for what the context hasn't got
++std::string gl_shader(GLenum type, std::string src);   // a shader's code as this context takes it
++std::string gl_dialect();                          // what gl_shader changes, "" for nothing (the shader cache's names)
++
++// A ring written by the CPU: mapped for good, or (before 4.4) memory of its own whose written
++// part is sent ahead of the draw that reads it.
++struct GlRing {
++    GLuint buf = 0;
++    uint8_t* ptr = nullptr;
++    bool make(size_t cap);
++    void wrote(size_t off, size_t n) { if (!mapped) mark(off, n); }
++    void flush() { if (!mapped && hi > lo) send(); }
++private:
++    bool mapped = true;
++    size_t lo = 0, hi = 0;
++    void mark(size_t off, size_t n);
++    void send();
++};
++
++// the ring the shaders read, as texture buffers (gl_caps.ssbo off)
++void gl_ring_texture(GLuint buf);
 diff --git a/runtime/gx.cpp b/runtime/gx.cpp
 index a6b37f2..191a6a1 100644
 --- a/runtime/gx.cpp
@@ -7410,15 +7866,24 @@ index 75fec5e..b6afb91 100644
 +bool rt_trial(PPCContext& c, const std::function<void(PPCContext&)>& run);
 +void gx_mute(bool on);
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
-index 1f97bc4..a1d8af7 100644
+index 1f97bc4..e494767 100644
 --- a/runtime/runtime.cmake
 +++ b/runtime/runtime.cmake
+@@ -2,7 +2,7 @@
+ #   wiikit_core  guest memory, dispatch, hooks, the address space above 0xC0000000
+ #   wiikit_stub  no hardware: tests that only call the game's own code
+ #   wiikit_hw    the Wii replaced: OS threads and interrupts, the hardware
+-#                registers, IOS, the renderer (SDL3, OpenGL 4.5), the audio
++#                registers, IOS, the renderer (SDL3, OpenGL 4.3), the audio
+ #                mixer and output (SDL3); with
+ #                wiiboot, the game boots
+ # A target links wiikit_core, one of stub/hw, then recomp.
 @@ -11,9 +11,14 @@ add_library(wiikit_core OBJECT ${_rt}/core.cpp ${_rt}/mem.cpp ${_rt}/rso.cpp)
  add_library(wiikit_stub OBJECT ${_rt}/services_stub.cpp)
  add_library(wiikit_hw OBJECT ${_rt}/os.cpp ${_rt}/hw.cpp ${_rt}/gx.cpp ${_rt}/ios.cpp ${_rt}/sysconf.cpp
              ${_rt}/disc.cpp ${_rt}/boot.cpp ${_rt}/wpad.cpp ${_rt}/ax.cpp ${_rt}/audio.cpp
 -            ${_rt}/video.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp)
-+            ${_rt}/video.cpp ${_rt}/wiimote.cpp ${_rt}/wiipair.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
++            ${_rt}/video.cpp ${_rt}/glcompat.cpp ${_rt}/wiimote.cpp ${_rt}/wiipair.cpp ${_rt}/gxshader.cpp ${_rt}/gxtex.cpp ${_rt}/state.cpp)
  find_package(SDL3 REQUIRED CONFIG)
  target_link_libraries(wiikit_hw PUBLIC SDL3::SDL3)
 +find_package(OpenSSL REQUIRED)                   # /dev/net/ssl (ios_net.h)
@@ -7735,10 +8200,26 @@ index 0000000..69fa488
 +    return true;
 +}
 diff --git a/runtime/video.cpp b/runtime/video.cpp
-index 5726093..24ddd21 100644
+index 5726093..5377875 100644
 --- a/runtime/video.cpp
 +++ b/runtime/video.cpp
-@@ -30,6 +30,8 @@
+@@ -1,4 +1,5 @@
+-// wiikit runtime — the renderer: a window, and the GX record drawn with OpenGL 4.5.
++// wiikit runtime — the renderer: a window, and the GX record drawn with OpenGL 4.5
++// (4.3 and 4.4 too: glcompat.cpp).
+ //
+ // It runs on the host's main thread, which owns the window and the GL
+ // context; the game runs on its own threads and hands over its GX record
+@@ -14,7 +15,7 @@
+ // register names is presented on a 4:3 or 16:9 screen (SYSCONF), as large as
+ // the window allows.
+ #include "video.h"
+-#include "gl.h"
++#include "glcompat.h"
+ #include "rt.h"
+ #include <SDL3/SDL.h>
+ #include <algorithm>
+@@ -30,14 +31,15 @@
  #include <mutex>
  #include <string>
  #include <unordered_map>
@@ -7746,9 +8227,10 @@ index 5726093..24ddd21 100644
 +#include <thread>
  #include <vector>
  
- #define WIIKIT_GL_DEFINE(T, n) T n = nullptr;
-@@ -38,6 +40,9 @@ WIIKIT_GL_FUNCS(WIIKIT_GL_DEFINE)
- 
+-#define WIIKIT_GL_DEFINE(T, n) T n = nullptr;
+-WIIKIT_GL_FUNCS(WIIKIT_GL_DEFINE)
+-#undef WIIKIT_GL_DEFINE
+-
  std::string gx_shader_key(const uint32_t* bp, const uint32_t* xf, uint8_t vflags);
  void gx_shader_gen(const uint32_t* bp, const uint32_t* xf, uint8_t vflags, std::string& vs, std::string& fs);
 +void gx_uber_gen(std::string& vs, std::string& fs);
@@ -7757,7 +8239,7 @@ index 5726093..24ddd21 100644
  
  namespace {
  
-@@ -46,9 +51,13 @@ constexpr int EFB_W = 640, EFB_H = 528;
+@@ -46,9 +48,13 @@ constexpr int EFB_W = 640, EFB_H = 528;
  using Clock = std::chrono::steady_clock;
  
  // ---- the queue from the game ------------------------------------------------------------------
@@ -7772,7 +8254,7 @@ index 5726093..24ddd21 100644
  std::deque<Chunk> q;
  std::vector<std::vector<uint8_t>> spare;           // record buffers to reuse (under qmx)
  int q_frames = 0;
-@@ -67,19 +76,54 @@ ClassicState classic[4];
+@@ -67,19 +73,55 @@ ClassicState classic[4];
  
  // ---- GX state, as the record left it --------------------------------------------------------
  uint32_t bp[0x100], xf[0x1058];
@@ -7794,7 +8276,8 @@ index 5726093..24ddd21 100644
  SDL_Window* win = nullptr;
  int S = 1;                                         // EFB scale
 -GLuint efb_fbo, efb_col, efb_dep, copy_fbo, vao, empty_vao, vbo, quad_ibo, xf_ubo, ps_ubo, samplers[8];
-+GLuint efb_fbo, efb_col, efb_dep, empty_vao, vbo, ibo, ubo;
++GLuint efb_fbo, efb_col, efb_dep, empty_vao;
++GlRing vbo, ibo, ubo;
 +// A vertex array for each layout a draw's vertices come in (video.h), made
 +// when a draw first has it. An attribute a layout leaves out is not enabled:
 +// it reads the context's value for it, zero, and white for the colours.
@@ -7803,7 +8286,7 @@ index 5726093..24ddd21 100644
 +void vao_format(GLuint vao, uint8_t flags, GLuint buf) {
 +    const VtxLayout l = vtx_layout(flags);
 +    glVertexArrayVertexBuffer(vao, 0, buf, 0, l.stride);
-+    glVertexArrayElementBuffer(vao, ibo);
++    glVertexArrayElementBuffer(vao, ibo.buf);
 +    auto attr = [&](GLuint loc, int n, GLenum type, bool norm, bool integer, GLuint off) {
 +        glEnableVertexArrayAttrib(vao, loc);
 +        if (integer) glVertexArrayAttribIFormat(vao, loc, n, type, off);
@@ -7823,13 +8306,18 @@ index 5726093..24ddd21 100644
 +    GLuint& vao = layout_vao[stat][flags & 127];
 +    if (vao) return vao;
 +    glCreateVertexArrays(1, &vao);
-+    vao_format(vao, flags, stat ? static_vbo : vbo);
++    vao_format(vao, flags, stat ? static_vbo : vbo.buf);
 +    return vao;
 +}
  GLuint copy_prog;
  GLint copy_rect_loc, copy_mode_loc;
  constexpr size_t VBO_CAP = 64u << 20;
-@@ -94,22 +138,67 @@ GLsync vbo_fence[4] = {};
+@@ -89,27 +131,71 @@ size_t vbo_off = 0;
+ // reading makes the driver order a copy between draws, and at thousands of
+ // draws a frame the GPU spends its time waiting on those. The ring is fenced
+ // in quarters: a quarter is written again only when the GPU is done with it.
+-uint8_t* vbo_ptr = nullptr;
+ GLsync vbo_fence[4] = {};
  constexpr size_t VBO_QUARTER = VBO_CAP / 4;
  PSUniforms ps_last;
  bool ps_valid = false;
@@ -7845,8 +8333,7 @@ index 5726093..24ddd21 100644
 +// draws, hundreds of times a frame, had the GPU copy the block before each
 +// draw that followed: most of a frame's GPU time. Entering a quarter, all the
 +// blocks are written again: nothing is read from the quarter reused next.
-+constexpr size_t UBO_CAP = 64u << 20, UBO_QUARTER = UBO_CAP / 4;
-+uint8_t* ubo_ptr = nullptr;
++size_t UBO_CAP = 64u << 20, UBO_QUARTER = UBO_CAP / 4;   // (smaller where a texture buffer can't be that large: setup)
 +size_t ubo_off = 0;
 +GLsync ubo_fence[4] = {};
 +int32_t blk_off[4];                                // u_off: the blocks' places (words; w: a PSUniforms index)
@@ -7854,7 +8341,8 @@ index 5726093..24ddd21 100644
 +std::vector<ProgInfo> prog_info;                   // by program name
 +uint8_t* ring_at(size_t n, size_t align) {
 +    ubo_off = (ubo_off + align - 1) / align * align;
-+    uint8_t* at = ubo_ptr + ubo_off;
++    uint8_t* at = ubo.ptr + ubo_off;
++    ubo.wrote(ubo_off, n);
 +    ubo_off += n;
 +    return at;
 +}
@@ -7904,7 +8392,36 @@ index 5726093..24ddd21 100644
  bool dump_ps = false;                              // WIIKIT_SHADERDUMP: log the next uniforms
  
  int32_t s11(uint32_t v) { return (int32_t)((v & 0x7FF) << 21) >> 21; }
-@@ -208,8 +297,8 @@ GLuint load_program(uint64_t hash) {
+@@ -117,17 +203,8 @@ int32_t s10(uint32_t v) { return (int32_t)((v & 0x3FF) << 22) >> 22; }
+ float fx(uint32_t a) { float f; std::memcpy(&f, &xf[a], 4); return f; }
+ 
+ // ---- GL helpers ---------------------------------------------------------------------------------
+-bool gl_load() {
+-    bool ok = true;
+-#define WIIKIT_GL_LOAD(T, n)                                                   \
+-    n = reinterpret_cast<T>(SDL_GL_GetProcAddress(#n));                        \
+-    if (!n) { rt_log("video: no %s", #n); ok = false; }
+-    WIIKIT_GL_FUNCS(WIIKIT_GL_LOAD)
+-#undef WIIKIT_GL_LOAD
+-    return ok;
+-}
+-
+-GLuint compile(GLenum type, const std::string& src) {
++GLuint compile(GLenum type, const std::string& text) {
++    const std::string src = gl_shader(type, text);
+     GLuint sh = glCreateShader(type);
+     const char* p = src.c_str();
+     glShaderSource(sh, 1, &p, nullptr);
+@@ -174,7 +251,7 @@ GLuint link(const std::string& vs, const std::string& fs) {
+ // linked anew.
+ uint64_t source_hash(const std::string& source) {
+     static const std::string driver = std::string((const char*)glGetString(GL_RENDERER)) + '\0' +
+-                                      (const char*)glGetString(GL_VERSION) + '\0';
++                                      (const char*)glGetString(GL_VERSION) + gl_dialect() + '\0';
+     uint64_t h = 0xCBF29CE484222325ull;                                  // FNV-1a
+     for (const std::string* s : {&driver, &source})
+         for (unsigned char ch : *s) h = (h ^ ch) * 0x100000001B3ull;
+@@ -208,8 +285,8 @@ GLuint load_program(uint64_t hash) {
  
  void save_program(GLuint p, uint64_t hash) {
      if (opt.shader_cache.empty()) return;
@@ -7915,7 +8432,7 @@ index 5726093..24ddd21 100644
      GLint len = 0;
      glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &len);
      if (len <= 0) return;
-@@ -223,17 +312,43 @@ void save_program(GLuint p, uint64_t hash) {
+@@ -223,17 +300,43 @@ void save_program(GLuint p, uint64_t hash) {
      }
  }
  
@@ -7961,7 +8478,7 @@ index 5726093..24ddd21 100644
  }
  
  // ---- the EFB copy pass --------------------------------------------------------------------------
-@@ -295,11 +410,117 @@ void main() {
+@@ -295,11 +398,117 @@ void main() {
  )";
  
  // ---- register side effects ----------------------------------------------------------------------
@@ -8080,7 +8597,7 @@ index 5726093..24ddd21 100644
      glEnable(GL_SCISSOR_TEST);
      glScissor(x * S, y * S, w * S, h * S);
      glColorMask(cu, cu, cu, au || !has_alpha);
-@@ -318,6 +539,7 @@ long efb_dump_every = std::getenv("WIIKIT_EFBDUMP_EVERY") ? std::atol(std::geten
+@@ -318,6 +527,7 @@ long efb_dump_every = std::getenv("WIIKIT_EFBDUMP_EVERY") ? std::atol(std::geten
  bool efb_dumping() { return (long)cnt.frames == efb_dump_frame; }
  void efb_dump(const char* tag) {
      static int k = 0;
@@ -8088,7 +8605,7 @@ index 5726093..24ddd21 100644
      std::vector<uint8_t> px((size_t)EFB_W * S * EFB_H * S * 4);   // top row first, as the EFB is kept
      glGetTextureImage(efb_col, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)px.size(), px.data());
      char name[160];
-@@ -325,9 +547,15 @@ void efb_dump(const char* tag) {
+@@ -325,9 +535,15 @@ void efb_dump(const char* tag) {
      write_png(name, EFB_W * S, EFB_H * S, px.data());
  }
  
@@ -8104,7 +8621,7 @@ index 5726093..24ddd21 100644
      uint32_t dest = (bp[0x4B] & 0xFFFFFF) << 5;
      glDisable(GL_SCISSOR_TEST);
      if (efb_dumping()) {
-@@ -336,21 +564,28 @@ void efb_copy(uint32_t v) {
+@@ -336,21 +552,28 @@ void efb_copy(uint32_t v) {
          efb_dump(tag);
      }
      if (v >> 14 & 1) {                                           // to the XFB
@@ -8141,17 +8658,15 @@ index 5726093..24ddd21 100644
          glViewport(0, 0, tw * S, th * S);
          glDisable(GL_BLEND);
          glDisable(GL_COLOR_LOGIC_OP);
-@@ -365,11 +600,143 @@ void efb_copy(uint32_t v) {
+@@ -365,11 +588,143 @@ void efb_copy(uint32_t v) {
          glBindTextureUnit(1, efb_dep);
          glBindSampler(0, 0);
          glBindSampler(1, 0);
 +        units_unknown();
          glBindVertexArray(empty_vao);
 +        bound_vao = 0;
-         glDrawArrays(GL_TRIANGLES, 0, 3);
--        glBindVertexArray(vao);
-     }
--    if (v >> 11 & 1) efb_clear(x, y, w, h);
++        glDrawArrays(GL_TRIANGLES, 0, 3);
++    }
 +    if (v >> 11 & 1) { efb_clear(x, y, w, h); dbg_copy(true); }
 +}
 +
@@ -8248,8 +8763,10 @@ index 5726093..24ddd21 100644
 +        glBindFramebuffer(GL_FRAMEBUFFER, dof_fbo[st.to]);
 +        glBindTextureUnit(0, st.src);
 +        glProgramUniform4f(dof_blur_prog, dof_step_loc, st.sx, st.sy, 1.0f / (float)hw, 1.0f / (float)hh);
-+        glDrawArrays(GL_TRIANGLES, 0, 3);
-+    }
+         glDrawArrays(GL_TRIANGLES, 0, 3);
+-        glBindVertexArray(vao);
+     }
+-    if (v >> 11 & 1) efb_clear(x, y, w, h);
 +    // over the viewport: blurred where the mask says, the alpha kept
 +    float wd = std::fabs(fx(0x101A)), ht = std::fabs(fx(0x101B));
 +    int offx = s10(bp[0x59]) * 2, offy = s10(bp[0x59] >> 10) * 2;
@@ -8287,7 +8804,7 @@ index 5726093..24ddd21 100644
  }
  
  void bp_set(uint32_t v) {
-@@ -381,36 +748,440 @@ void bp_set(uint32_t v) {
+@@ -381,36 +736,440 @@ void bp_set(uint32_t v) {
          else { r[2] = s11(val); r[1] = s11(val >> 12); }              // BG
      }
      if (reg == 0x52) efb_copy(val);
@@ -8350,7 +8867,7 @@ index 5726093..24ddd21 100644
 +    } else {
 +        glDisable(GL_BLEND);
 +        glDisable(GL_COLOR_LOGIC_OP);
-+    }
+     }
 +}
 +
 +// ---- programs built away from the frame -------------------------------------------------------
@@ -8409,7 +8926,7 @@ index 5726093..24ddd21 100644
 +        std::fwrite(e.vs.data(), 1, e.vs.size(), f);
 +        std::fwrite(e.fs.data(), 1, e.fs.size(), f);
 +        std::fclose(f);
-     }
++    }
 +}
 +
 +void program_done(ProgEntry* e, GLuint p) {
@@ -8749,7 +9266,7 @@ index 5726093..24ddd21 100644
  }
  
  uint32_t used_maps() {
-@@ -451,6 +1222,24 @@ void set_ps_uniforms() {
+@@ -451,6 +1210,24 @@ void set_ps_uniforms() {
          std::memcpy(u.indmtx[2 * m], r0, sizeof r0);
          std::memcpy(u.indmtx[2 * m + 1], r1, sizeof r1);
      }
@@ -8774,21 +9291,21 @@ index 5726093..24ddd21 100644
      if (dump_ps) {
          dump_ps = false;
          std::string t = "video: program " + std::to_string(cnt.programs - 1) + " uniforms:";
-@@ -462,9 +1251,12 @@ void set_ps_uniforms() {
+@@ -462,9 +1239,12 @@ void set_ps_uniforms() {
          rt_log("%s", t.c_str());
      }
      if (ps_valid && !std::memcmp(&u, &ps_last, sizeof u)) return;
 -    glNamedBufferSubData(ps_ubo, 0, sizeof u, &u);
 +    uint8_t* at = ring_at(sizeof u, sizeof u);
 +    std::memcpy(at, &u, sizeof u);
-+    blk_off[3] = (int32_t)((size_t)(at - ubo_ptr) / sizeof u);
++    blk_off[3] = (int32_t)((size_t)(at - ubo.ptr) / sizeof u);
      ps_last = u;
      ps_valid = true;
 +    dbg_changed |= 16;
  }
  
  void bind_textures() {
-@@ -475,113 +1267,550 @@ void bind_textures() {
+@@ -475,113 +1255,555 @@ void bind_textures() {
      for (int m = 0; m < 8; ++m) {
          if (!(used >> m & 1)) continue;
          GLuint name = 0;
@@ -8930,21 +9447,21 @@ index 5726093..24ddd21 100644
 +        uint8_t* at = ring_at(0x160 * 4, 4);
 +        std::memcpy(at, &xf[0], 0x100 * 4);
 +        std::memcpy(at + 0x100 * 4, &xf[0x400], 0x60 * 4);
-+        blk_off[0] = (int32_t)((at - ubo_ptr) / 4);
++        blk_off[0] = (int32_t)((at - ubo.ptr) / 4);
 +        xf_mtx_dirty = false;
 +    }
 +    if (xf_post_dirty) {
 +        dbg_changed |= 4;
 +        uint8_t* at = ring_at(0x180 * 4, 4);
 +        std::memcpy(at, &xf[0x500], 0x180 * 4);
-+        blk_off[1] = (int32_t)((at - ubo_ptr) / 4);
++        blk_off[1] = (int32_t)((at - ubo.ptr) / 4);
 +        xf_post_dirty = false;
 +    }
 +    if (xf_reg_dirty) {
 +        dbg_changed |= 8;
 +        uint8_t* at = ring_at(0x58 * 4, 4);
 +        std::memcpy(at, &xf[0x1000], 0x58 * 4);
-+        blk_off[2] = (int32_t)((at - ubo_ptr) / 4);
++        blk_off[2] = (int32_t)((at - ubo.ptr) / 4);
 +        xf_reg_dirty = false;
 +    }
 +    set_ps_uniforms();
@@ -8961,7 +9478,7 @@ index 5726093..24ddd21 100644
 +        uint8_t* at = ring_at(sizeof cfg, 16);
 +        std::memcpy(at, cfg, sizeof cfg);
 +        if (uber_cfg_loc == -2) uber_cfg_loc = glGetUniformLocation(prog, "u_cfg");
-+        glProgramUniform4i(prog, uber_cfg_loc, (GLint)((at - ubo_ptr) / 4), vflags & VTX_ATTRS, 0, 0);
++        glProgramUniform4i(prog, uber_cfg_loc, (GLint)((at - ubo.ptr) / 4), vflags & VTX_ATTRS, 0, 0);
 +    }
 +    bind_textures();
 +    return true;
@@ -8976,7 +9493,6 @@ index 5726093..24ddd21 100644
 +// and triangles as triangles. The indices are written into a mapped ring
 +// (the vertex arrays' element buffer), fenced in quarters like the vertices.
 +constexpr size_t IBO_CAP = 32u << 20, IBO_QUARTER = IBO_CAP / 4;
-+uint32_t* ibo_ptr = nullptr;
 +size_t ibo_off = 0;                                // in indices
 +GLsync ibo_fence[4] = {};
 +double rl_ibo_quarters() { return (double)ibo_off / (double)(IBO_QUARTER / 4); }
@@ -8998,7 +9514,7 @@ index 5726093..24ddd21 100644
 +            ibo_fence[q] = nullptr;
 +        }
 +    }
-+    return ibo_ptr + ibo_off;
++    return reinterpret_cast<uint32_t*>(ibo.ptr) + ibo_off;
 +}
 +// WIIKIT_GPUTIME=N: the GPU's time for each draw of frame N (a timer query a draw), reported
 +// by program with the slowest draws (debugging: what a frame costs on the GPU)
@@ -9066,6 +9582,8 @@ index 5726093..24ddd21 100644
 +}
 +// the pieces in firsts and counts, with one call
 +void draw_issue_(uint8_t prim) {
++    vbo.flush();
++    ubo.flush();
 +    const uint32_t npieces = (uint32_t)firsts.size();
 +    size_t total = 0;
 +    for (GLsizei k : counts) total += (size_t)k;
@@ -9081,6 +9599,8 @@ index 5726093..24ddd21 100644
 +                out[n + 3] = v; out[n + 4] = v + 2; out[n + 5] = v + 3;
 +                n += 6;
 +            }
++        ibo.wrote(ibo_off * 4, n * 4);
++        ibo.flush();
 +        glDrawElementsBaseVertex(GL_TRIANGLES, (GLsizei)n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(ibo_off * 4), 0);
 +        ibo_off += n;
 +        mode = 0;
@@ -9102,6 +9622,8 @@ index 5726093..24ddd21 100644
 +            for (uint32_t v = (uint32_t)firsts[i], end = v + (uint32_t)counts[i]; v < end; ++v) out[n++] = v;
 +            if (restart) out[n++] = 0xFFFFFFFFu;
 +        }
++        ibo.wrote(ibo_off * 4, n * 4);
++        ibo.flush();
 +        glDrawElementsBaseVertex(mode, (GLsizei)n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(ibo_off * 4), 0);
 +        ibo_off += n;
 +    } else if (mode) glMultiDrawArrays(mode, firsts.data(), counts.data(), (GLsizei)npieces);
@@ -9364,18 +9886,18 @@ index 5726093..24ddd21 100644
 -    if (tri && cull) { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); }
 -    else glDisable(GL_CULL_FACE);
 +}
- 
--    if (xf_lo < xf_hi) {
--        glNamedBufferSubData(xf_ubo, xf_lo * 4, (xf_hi - xf_lo) * 4, &xf[xf_lo]);
--        xf_lo = 0x1058;
--        xf_hi = 0;
++
 +// An EFB copy: the scene is in what is copied; a copy that clears takes it out again.
 +void dbg_copy(bool clears) {
 +    if (clears) dbg_drawn = false;
 +    else if (dbg_waiting) dbg_draw();
 +    else dbg_drawn = false;                          // what is drawn in 3D after a copy is another pass
 +}
-+
+ 
+-    if (xf_lo < xf_hi) {
+-        glNamedBufferSubData(xf_ubo, xf_lo * 4, (xf_hi - xf_lo) * 4, &xf[xf_lo]);
+-        xf_lo = 0x1058;
+-        xf_hi = 0;
 +// True: the draw about to be made is one the debug scene stands in for.
 +bool dbg_hides() {
 +    if (!dbg_on) return false;
@@ -9418,7 +9940,7 @@ index 5726093..24ddd21 100644
          uint32_t pm = v0.mtx[0] * 4u;
          float pos[3];
          for (int r = 0; r < 3; ++r)
-@@ -593,67 +1822,75 @@ void draw(uint8_t prim, uint8_t vflags, const uint8_t* pieces, uint32_t npieces)
+@@ -593,67 +1815,76 @@ void draw(uint8_t prim, uint8_t vflags, const uint8_t* pieces, uint32_t npieces)
                 c[2] = fx(0x1024) * pos[2] + fx(0x1025); c[3] = 1; }
          std::fprintf(lf, "%ld prim %02X n %u zm %X cm %X pix %X at %X ztex %X fog %X | vp %g %g %g %g %g %g | proj%u %g %g %g %g %g %g | "
                       "mtx %u obj %g %g %g eye %g %g %g ndc %g %g w %g | tev %u chans %u\n",
@@ -9470,13 +9992,14 @@ index 5726093..24ddd21 100644
      for (uint32_t i = 0, at = 0, k; i < npieces; ++i) {       // the pieces' vertices, one after another
          std::memcpy(&k, pieces, 4);
 -        std::memcpy(vbo_ptr + vbo_off + (size_t)at * sizeof(GVtx), pieces + 4, (size_t)k * sizeof(GVtx));
-+        std::memcpy(vbo_ptr + vbo_off + (size_t)at * stride, pieces + 4, (size_t)k * stride);
++        std::memcpy(vbo.ptr + vbo_off + (size_t)at * stride, pieces + 4, (size_t)k * stride);
          firsts.push_back(base + (GLint)at);
          counts.push_back((GLsizei)k);
 -        pieces += 4 + (size_t)k * sizeof(GVtx);
 +        pieces += 4 + (size_t)k * stride;
          at += k;
      }
++    vbo.wrote(vbo_off, bytes);
      vbo_off += bytes;
 -    GLenum mode;
 -    switch (prim) {
@@ -9532,7 +10055,7 @@ index 5726093..24ddd21 100644
  }
  
  // ---- the record -----------------------------------------------------------------------------------
-@@ -662,6 +1899,8 @@ template <class T> T rd(const uint8_t*& p) { T v; std::memcpy(&v, p, sizeof v);
+@@ -662,6 +1893,8 @@ template <class T> T rd(const uint8_t*& p) { T v; std::memcpy(&v, p, sizeof v);
  // The EFB at its native size: the pixel at each native position's top-left
  // sample of the scaled EFB (rows from the top, as the EFB copies read it).
  void efb_readback() {
@@ -9541,7 +10064,7 @@ index 5726093..24ddd21 100644
      int W = EFB_W * S, H = EFB_H * S;
      std::vector<uint8_t> px((size_t)W * H * 4);
      std::vector<float> dz((size_t)W * H);
-@@ -702,7 +1941,11 @@ void copy_readback(uint32_t addr) {
+@@ -702,7 +1935,11 @@ void copy_readback(uint32_t addr) {
      rb_cv.notify_all();
  }
  
@@ -9553,7 +10076,7 @@ index 5726093..24ddd21 100644
      const uint8_t* p = data.data();
      const uint8_t* end = p + data.size();
      while (p < end) {
-@@ -712,24 +1955,42 @@ void exec(const std::vector<uint8_t>& data) {
+@@ -712,24 +1949,42 @@ void exec(const std::vector<uint8_t>& data) {
              uint16_t a = rd<uint16_t>(p), n = rd<uint16_t>(p);
              std::memcpy(&xf[a], p, 4u * n);
              p += 4u * n;
@@ -9599,7 +10122,7 @@ index 5726093..24ddd21 100644
              Tex& t = texs[id];
              ensure_tex(t, w, h, levels);
              for (int l = 0; l < levels; ++l) {
-@@ -742,7 +2003,56 @@ void exec(const std::vector<uint8_t>& data) {
+@@ -742,7 +1997,56 @@ void exec(const std::vector<uint8_t>& data) {
          }
          case VC_TEXBIND: { uint8_t m = rd<uint8_t>(p); map_src[m] = rd<uint32_t>(p); break; }
          case VC_TEXEFB: { uint8_t m = rd<uint8_t>(p); map_src[m] = 1ull << 32 | rd<uint32_t>(p); break; }
@@ -9657,7 +10180,7 @@ index 5726093..24ddd21 100644
          case VC_DRAWDONE: gx_draw_done_reached(); break;
          default: rt_die("video: bad record byte %02X", p[-1]);
          }
-@@ -811,13 +2121,17 @@ namespace {
+@@ -811,13 +2115,17 @@ namespace {
  // Where the picture sits in a window of w x h (pixels or window units): the
  // TV's screen, 4:3 or 16:9 as SYSCONF says, as large as the window allows and
  // centred; of its 480 lines (NTSC) VI scans the XFB out over its active ones,
@@ -9677,7 +10200,7 @@ index 5726093..24ddd21 100644
      return {(w - sw) / 2, (h - ph) / 2, sw, ph};
  }
  
-@@ -839,10 +2153,13 @@ enum : uint32_t { CL_UP = 0x0001, CL_LEFT = 0x0002, CL_ZR = 0x0004, CL_X = 0x000
+@@ -839,10 +2147,13 @@ enum : uint32_t { CL_UP = 0x0001, CL_LEFT = 0x0002, CL_ZR = 0x0004, CL_X = 0x000
                    CL_Y = 0x0020, CL_B = 0x0040, CL_ZL = 0x0080, CL_R = 0x0200, CL_PLUS = 0x0400,
                    CL_HOME = 0x0800, CL_MINUS = 0x1000, CL_L = 0x2000, CL_DOWN = 0x4000, CL_RIGHT = 0x8000 };
  constexpr uint32_t kStick = 1u << 16;               // L up, down, left, right, then R's: kStick << 0..7
@@ -9691,7 +10214,7 @@ index 5726093..24ddd21 100644
  
  const char* DEFAULT_KEYS =
      "# wiiboot's keys: each Wii Remote button, then the keys and mouse buttons that press it.\n"
-@@ -869,6 +2186,8 @@ const char* DEFAULT_KEYS =
+@@ -869,6 +2180,8 @@ const char* DEFAULT_KEYS =
      "# takes the keys, the mouse and the first pad at once (Input = Pad or Keyboard: only one of them;\n"
      "# wiiboot --input says the same).\n"
      "# The pad: its triggers are ZL and ZR, its shoulders L and R, Start +, Back -, its guide button Home.\n"
@@ -9700,7 +10223,7 @@ index 5726093..24ddd21 100644
      "# Face Buttons = Position: the right one is A, the bottom one B, the top one X, the left one Y (the\n"
      "# Classic's own layout); Label: the button labelled A (Cross) is A, B (Circle) B, X (Square) X, Y (Triangle) Y.\n"
      "# Dead Zone: how far the pad's sticks move before they count, of their travel.\n"
-@@ -897,7 +2216,9 @@ const char* DEFAULT_KEYS =
+@@ -897,7 +2210,9 @@ const char* DEFAULT_KEYS =
      "Right Stick Up    =\n"
      "Right Stick Down  =\n"
      "Right Stick Left  =\n"
@@ -9711,7 +10234,7 @@ index 5726093..24ddd21 100644
  
  std::string trim(const std::string& t) {
      size_t a = t.find_first_not_of(" \t\r"), b = t.find_last_not_of(" \t\r");
-@@ -923,7 +2244,11 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
+@@ -923,7 +2238,11 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
                                       {"Left Stick Up", kStick << 0}, {"Left Stick Down", kStick << 1},
                                       {"Left Stick Left", kStick << 2}, {"Left Stick Right", kStick << 3},
                                       {"Right Stick Up", kStick << 4}, {"Right Stick Down", kStick << 5},
@@ -9724,7 +10247,7 @@ index 5726093..24ddd21 100644
      static const Btn mice[] = {{"Mouse Left", SDL_BUTTON_LMASK}, {"Mouse Right", SDL_BUTTON_RMASK},
                                 {"Mouse Middle", SDL_BUTTON_MMASK}, {"Mouse X1", SDL_BUTTON_X1MASK},
                                 {"Mouse X2", SDL_BUTTON_X2MASK}};
-@@ -980,7 +2305,7 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
+@@ -980,7 +2299,7 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
          }
          if (!b) {
              if (in_classic) rt_log("video: %s:%d: not a Classic Controller button (A B X Y L R ZL ZR Plus Minus Home Up Down Left Right, "
@@ -9733,7 +10256,7 @@ index 5726093..24ddd21 100644
              else rt_log("video: %s:%d: not a Remote button (A B Up Down Left Right Plus Minus 1 2 Shake Raise; the Nunchuk's "
                          "C Z Stick Up/Down/Left/Right Walk)", path.c_str(), line);
              continue;
-@@ -1006,7 +2331,9 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
+@@ -1006,7 +2325,9 @@ bool parse_keys(const std::string& text, const std::string& path, bool remote, b
      return has_classic;
  }
  
@@ -9743,7 +10266,7 @@ index 5726093..24ddd21 100644
      std::string text;
      if (FILE* f = std::fopen(path.c_str(), "rb")) {
          char buf[4096];
-@@ -1079,6 +2406,8 @@ ClassicState classic_from_pad(SDL_Gamepad* g) {
+@@ -1079,6 +2400,8 @@ ClassicState classic_from_pad(SDL_Gamepad* g) {
          {SDL_GAMEPAD_BUTTON_START, CL_PLUS}, {SDL_GAMEPAD_BUTTON_BACK, CL_MINUS}, {SDL_GAMEPAD_BUTTON_GUIDE, CL_HOME}};
      for (auto& f : fixed)
          if (SDL_GetGamepadButton(g, f.b)) s.buttons |= f.bit;
@@ -9752,7 +10275,7 @@ index 5726093..24ddd21 100644
      // the face buttons: by position, the Classic's own layout (A right, B
      // bottom, X top, Y left), or by the pad's labels
      static const struct { SDL_GamepadButton b; uint32_t pos; } face[] = {
-@@ -1112,6 +2441,7 @@ ClassicState classic_from_pad(SDL_Gamepad* g) {
+@@ -1112,6 +2435,7 @@ ClassicState classic_from_pad(SDL_Gamepad* g) {
  void merge(ClassicState& a, const ClassicState& b) {
      a.connected |= b.connected;
      a.buttons |= b.buttons;
@@ -9760,7 +10283,7 @@ index 5726093..24ddd21 100644
      if (std::hypot(b.lx, b.ly) > std::hypot(a.lx, a.ly)) { a.lx = b.lx; a.ly = b.ly; }
      if (std::hypot(b.rx, b.ry) > std::hypot(a.rx, a.ry)) { a.rx = b.rx; a.ry = b.ry; }
      a.lt = std::max(a.lt, b.lt);
-@@ -1186,7 +2516,7 @@ void update_pad() {
+@@ -1186,7 +2510,7 @@ void update_pad() {
      p.buttons &= ~(kRaisePlus | kRaiseMinus | kWalk | (kStick * 0xF));
      int ww = 0, wh = 0;
      SDL_GetWindowSize(win, &ww, &wh);                        // mouse coordinates are in window units
@@ -9769,7 +10292,7 @@ index 5726093..24ddd21 100644
          // -1..1 spans the picture as present() shows it, so that the game's
          // cursor lands under the mouse
          Rect r = picture_rect((float)ww, (float)wh);
-@@ -1196,8 +2526,8 @@ void update_pad() {
+@@ -1196,8 +2520,8 @@ void update_pad() {
      }
      // over the picture the game draws its own cursor, as on the Wii
      static bool hidden = false;
@@ -9780,7 +10303,7 @@ index 5726093..24ddd21 100644
          if (hidden) SDL_HideCursor(); else SDL_ShowCursor();
      }
      // WIIKIT_PAD="45:A 50.5:@0.2,-0.1 51:A": at each time (seconds from
-@@ -1248,6 +2578,7 @@ void update_pad() {
+@@ -1248,6 +2572,7 @@ void update_pad() {
          ClassicState& k = c[0];
          k.connected = true;
          k.buttons = cl & 0xFFFF;
@@ -9788,7 +10311,7 @@ index 5726093..24ddd21 100644
          auto dir = [&](int i) { return cl & (kStick << i) ? 1.0f : 0.0f; };
          k.lx = dir(3) - dir(2);
          k.ly = dir(0) - dir(1);
-@@ -1261,13 +2592,188 @@ void update_pad() {
+@@ -1261,13 +2586,188 @@ void update_pad() {
      for (int i = 0; i < 4; ++i)
          if (chan_pad[i] && !(i == 0 && mode == INPUT_MODE_KEYBOARD)) merge(c[i], classic_from_pad(chan_pad[i]));
      update_rumble();
@@ -9977,7 +10500,7 @@ index 5726093..24ddd21 100644
      int ww = 0, wh = 0;
      SDL_GetWindowSizeInPixels(win, &ww, &wh);
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
-@@ -1275,24 +2781,129 @@ void present() {
+@@ -1275,24 +2775,129 @@ void present() {
      glColorMask(1, 1, 1, 1);
      glClearColor(0, 0, 0, 1);
      glClear(GL_COLOR_BUFFER_BIT);
@@ -10118,7 +10641,7 @@ index 5726093..24ddd21 100644
          write_png(std::string(opt.dump_dir) + name, ww, wh, flip.data());
      }
      SDL_GL_SwapWindow(win);
-@@ -1300,6 +2911,9 @@ void present() {
+@@ -1300,6 +2905,9 @@ void present() {
  
  void setup() {
      glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
@@ -10128,7 +10651,7 @@ index 5726093..24ddd21 100644
      glDisable(GL_DITHER);
      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
      glPixelStorei(GL_PACK_ALIGNMENT, 1);
-@@ -1317,7 +2931,6 @@ void setup() {
+@@ -1317,55 +2925,31 @@ void setup() {
      glNamedFramebufferTexture(efb_fbo, GL_DEPTH_ATTACHMENT, efb_dep, 0);
      if (glCheckNamedFramebufferStatus(efb_fbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
          rt_die("video: the EFB framebuffer is incomplete");
@@ -10136,23 +10659,23 @@ index 5726093..24ddd21 100644
      glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
      glClearColor(0, 0, 0, 1);
      glClearDepth(1.0);
-@@ -1327,45 +2940,25 @@ void setup() {
-     const GLbitfield map = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-     glNamedBufferStorage(vbo, VBO_CAP, nullptr, map);
-     vbo_ptr = static_cast<uint8_t*>(glMapNamedBufferRange(vbo, 0, VBO_CAP, map));
-+    glCreateBuffers(1, &static_vbo);
-+    glNamedBufferStorage(static_vbo, VTX_STATIC_CAP, nullptr, GL_DYNAMIC_STORAGE_BIT);
-     if (!vbo_ptr) rt_die("video: the vertex buffer cannot be mapped");
+     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 
+-    glCreateBuffers(1, &vbo);
+-    const GLbitfield map = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+-    glNamedBufferStorage(vbo, VBO_CAP, nullptr, map);
+-    vbo_ptr = static_cast<uint8_t*>(glMapNamedBufferRange(vbo, 0, VBO_CAP, map));
+-    if (!vbo_ptr) rt_die("video: the vertex buffer cannot be mapped");
 -    std::vector<uint32_t> qi;
 -    for (uint32_t k = 0; k < 0x10000 / 4; ++k)
 -        for (uint32_t d : {0u, 1u, 2u, 0u, 2u, 3u}) qi.push_back(4 * k + d);
 -    glCreateBuffers(1, &quad_ibo);
 -    glNamedBufferStorage(quad_ibo, qi.size() * 4, qi.data(), 0);
 -    glCreateVertexArrays(1, &vao);
-+    glCreateBuffers(1, &ibo);
-+    glNamedBufferStorage(ibo, IBO_CAP, nullptr, map);
-+    ibo_ptr = static_cast<uint32_t*>(glMapNamedBufferRange(ibo, 0, IBO_CAP, map));
-+    if (!ibo_ptr) rt_die("video: the index buffer cannot be mapped");
++    if (!vbo.make(VBO_CAP)) rt_die("video: the vertex buffer cannot be mapped");
++    glCreateBuffers(1, &static_vbo);
++    glNamedBufferStorage(static_vbo, VTX_STATIC_CAP, nullptr, GL_DYNAMIC_STORAGE_BIT);
++    if (!ibo.make(IBO_CAP)) rt_die("video: the index buffer cannot be mapped");
 +    glEnable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
      glCreateVertexArrays(1, &empty_vao);
 -    glVertexArrayVertexBuffer(vao, 0, vbo, 0, sizeof(GVtx));
@@ -10190,16 +10713,20 @@ index 5726093..24ddd21 100644
 +    glVertexAttrib4f(5, 1.0f, 1.0f, 1.0f, 1.0f);
 +    for (GLuint t = 6; t < 10; ++t) glVertexAttrib4f(t, 0.0f, 0.0f, 0.0f, 0.0f);   // texture coordinates: zero, all four
 +
-+    glCreateBuffers(1, &ubo);
-+    glNamedBufferStorage(ubo, UBO_CAP, nullptr, map);
-+    ubo_ptr = static_cast<uint8_t*>(glMapNamedBufferRange(ubo, 0, UBO_CAP, map));
-+    if (!ubo_ptr) rt_die("video: the uniform buffer cannot be mapped");
-+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, ubo);
-+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, ubo);
++    if (!gl_caps.ssbo) {                             // read a word a texel: no larger than that reaches
++        UBO_CAP = std::min(UBO_CAP, (size_t)gl_caps.tbo_texels * 4) / 65536 * 65536;
++        UBO_QUARTER = UBO_CAP / 4;
++        if (UBO_QUARTER < 16384) rt_die("video: texture buffers of %d texels are too small", gl_caps.tbo_texels);
++    }
++    if (!ubo.make(UBO_CAP)) rt_die("video: the uniform buffer cannot be mapped");
++    if (gl_caps.ssbo) {
++        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, ubo.buf);
++        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, ubo.buf);
++    } else gl_ring_texture(ubo.buf);
  
      copy_prog = link(FULLSCREEN_VS, COPY_FS);
      if (!copy_prog) rt_die("video: the EFB copy program does not build");
-@@ -1377,6 +2970,7 @@ void setup() {
+@@ -1377,6 +2961,7 @@ void setup() {
  
  // ---- the game's side ------------------------------------------------------------------------------
  bool video_enabled() { return opt.enabled; }
@@ -10207,7 +10734,7 @@ index 5726093..24ddd21 100644
  void video_configure(const VideoOptions& o) { opt = o; S = std::max(1, o.scale); }
  
  VideoPerf g_vperf;
-@@ -1388,13 +2982,14 @@ bool video_submit(std::vector<uint8_t>& rec, int frames, int wait_ms) {
+@@ -1388,13 +2973,14 @@ bool video_submit(std::vector<uint8_t>& rec, int frames, int wait_ms) {
      // frames in flight: each one queued is 33 ms more between what the game
      // decides and what is seen, and one less the game and the renderer can
      // work on side by side
@@ -10224,7 +10751,7 @@ index 5726093..24ddd21 100644
      q_frames += frames;
      // a buffer the renderer is done with, capacity and pages kept: fresh
      // allocations of megabytes a frame cost page faults and copies as they grow
-@@ -1422,15 +3017,15 @@ bool video_efb_read(std::vector<uint32_t>& argb, std::vector<uint32_t>& z) {
+@@ -1422,15 +3008,15 @@ bool video_efb_read(std::vector<uint32_t>& argb, std::vector<uint32_t>& z) {
      }
      if (wake) SDL_SignalSemaphore(wake);
      // the console's CPU takes its interrupts while it waits: so does this wait
@@ -10243,7 +10770,7 @@ index 5726093..24ddd21 100644
  }
  
  bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
-@@ -1445,15 +3040,15 @@ bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
+@@ -1445,15 +3031,15 @@ bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
          q.push_back(Chunk{{}, 0, true, addr});
      }
      if (wake) SDL_SignalSemaphore(wake);
@@ -10262,7 +10789,7 @@ index 5726093..24ddd21 100644
  }
  
  void video_set_xfb(uint32_t a) { xfb_addr.store(a); }
-@@ -1462,6 +3057,50 @@ std::atomic<bool> want_relative{false};
+@@ -1462,6 +3048,50 @@ std::atomic<bool> want_relative{false};
  std::mutex motion_mx;
  float motion_x = 0, motion_y = 0;
  void video_set_relative_mouse(bool on) { want_relative = on; }
@@ -10313,7 +10840,7 @@ index 5726093..24ddd21 100644
  void video_take_mouse_motion(float& dx, float& dy) {
      std::lock_guard<std::mutex> lk(motion_mx);
      dx = motion_x; dy = motion_y;
-@@ -1473,12 +3112,59 @@ PadState video_pad() {
+@@ -1473,12 +3103,59 @@ PadState video_pad() {
      return pad;
  }
  ClassicState video_classic(int chan) {
@@ -10373,7 +10900,7 @@ index 5726093..24ddd21 100644
  void video_retrace() {
      retraces.fetch_add(1);
      if (wake) SDL_SignalSemaphore(wake);
-@@ -1486,7 +3172,11 @@ void video_retrace() {
+@@ -1486,9 +3163,11 @@ void video_retrace() {
  
  // ---- the window --------------------------------------------------------------------------------
  void video_run(const char* title) {
@@ -10381,11 +10908,13 @@ index 5726093..24ddd21 100644
 +    // makes gamepads of it too (an environment that says otherwise wins)
 +    if (remote_enabled()) SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "0x057E/0x0306,0x057E/0x0330", SDL_HINT_DEFAULT);
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) rt_die("video: SDL_Init: %s", SDL_GetError());
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
 +    remote_start();
-     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-@@ -1497,16 +3187,45 @@ void video_run(const char* title) {
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     bool debug = std::getenv("WIIKIT_GLDEBUG") != nullptr;
+@@ -1497,16 +3176,51 @@ void video_run(const char* title) {
      // fullscreen is SDL's borderless one at the desktop's mode: the other
      // windows stay, and the picture keeps its shape with bars at the sides
      int w0 = opt.window_w ? opt.window_w : (opt.widescreen ? 1280 : 960), h0 = opt.window_h ? opt.window_h : 720;
@@ -10397,14 +10926,22 @@ index 5726093..24ddd21 100644
 +    if (std::getenv("WIIKIT_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;   // unattended runs: drawn and dumped, never shown
      win = SDL_CreateWindow(title, w0, h0, wflags);
      if (!win) rt_die("video: SDL_CreateWindow: %s", SDL_GetError());
+-    SDL_GLContext ctx = SDL_GL_CreateContext(win);
+-    if (!ctx) rt_die("video: no OpenGL 4.5 context: %s", SDL_GetError());
 +    // the window keeps the screen's shape as it is dragged larger or smaller,
 +    // so the picture fills it: no bars. --window with another shape is left alone
 +    if (!opt.window_w && !opt.window_h) {
 +        float aspect = opt.widescreen ? 16.0f / 9 : 4.0f / 3;
 +        if (!SDL_SetWindowAspectRatio(win, aspect, aspect)) rt_log("video: the window's shape isn't kept: %s", SDL_GetError());
 +    }
-     SDL_GLContext ctx = SDL_GL_CreateContext(win);
-     if (!ctx) rt_die("video: no OpenGL 4.5 context: %s", SDL_GetError());
++    SDL_GLContext ctx = nullptr;
++    for (const int* v = GL_VERSIONS; *v && !ctx; ++v) {   // (the builders' contexts then ask for the same)
++        if (!gl_version_wanted(*v)) continue;
++        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, *v / 100);
++        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, *v / 10 % 10);
++        ctx = SDL_GL_CreateContext(win);
++    }
++    if (!ctx) rt_die("video: no OpenGL 4.3 context or newer: %s", SDL_GetError());
      SDL_GL_MakeCurrent(win, ctx);
      SDL_GL_SetSwapInterval(0);                   // VI paces the presents
      if (!gl_load()) rt_die("video: OpenGL functions missing");
@@ -10432,7 +10969,7 @@ index 5726093..24ddd21 100644
      if (debug) {
          glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
          glDebugMessageCallback(gl_debug, nullptr);
-@@ -1514,26 +3233,42 @@ void video_run(const char* title) {
+@@ -1514,26 +3228,42 @@ void video_run(const char* title) {
      wake = SDL_CreateSemaphore(0);
      load_keys(opt.keys.empty() ? std::string("keys.txt") : opt.keys);
      if (opt.scale <= 0) {
@@ -10477,7 +11014,7 @@ index 5726093..24ddd21 100644
              if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
              if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
              // F11 or Alt+Enter: fullscreen and back
-@@ -1560,12 +3295,33 @@ void video_run(const char* title) {
+@@ -1560,12 +3290,33 @@ void video_run(const char* title) {
              }
          }
          auto now = Clock::now();
@@ -10514,7 +11051,7 @@ index 5726093..24ddd21 100644
              gx_report();
              std::fflush(stdout);
              std::_Exit(0);
-@@ -1574,6 +3330,40 @@ void video_run(const char* title) {
+@@ -1574,6 +3325,40 @@ void video_run(const char* title) {
          {
              bool rel = want_relative && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
              if (rel != SDL_GetWindowRelativeMouseMode(win)) SDL_SetWindowRelativeMouseMode(win, rel);
@@ -10555,7 +11092,7 @@ index 5726093..24ddd21 100644
              float dx = 0, dy = 0;
              SDL_GetRelativeMouseState(&dx, &dy);
              if (rel) {
-@@ -1592,12 +3382,20 @@ void video_run(const char* title) {
+@@ -1592,12 +3377,20 @@ void video_run(const char* title) {
                  double vtx = ms(g_vperf.vtx), tex = ms(g_vperf.tex), wait = ms(g_vperf.wait), draw = ms(g_vperf.draw),
                         pres = ms(g_vperf.present);
                  rt_log("perf: %.1f fps; frame %.1f ms; game thread: vertices %.1f, textures %.1f, waiting for the renderer %.1f; "
@@ -10577,7 +11114,7 @@ index 5726093..24ddd21 100644
          for (int k = 0; k < 16; ++k) {
              Chunk c;
              {
-@@ -1608,7 +3406,11 @@ void video_run(const char* title) {
+@@ -1608,7 +3401,11 @@ void video_run(const char* title) {
              }
              if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
              auto te = Clock::now();
@@ -10589,7 +11126,7 @@ index 5726093..24ddd21 100644
              if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
              {
                  std::lock_guard<std::mutex> lk(qmx);
-@@ -1619,15 +3421,98 @@ void video_run(const char* title) {
+@@ -1619,15 +3416,98 @@ void video_run(const char* title) {
              q_space.notify_all();
              busy = true;
              if (retraces.load() != seen) break;

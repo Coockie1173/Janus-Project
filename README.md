@@ -94,7 +94,7 @@ New levels are made from glTF scenes with [eurochef-GE](https://github.com/Coock
 
 
 # Building
-You'll need Python 3.8+, CMake, Ninja, a C++20 compiler (clang), OpenGL 4.5 and SDL3 (which gets built from source into `build/deps` if your system has no SDL3 development files). Linux is what I develop this on.
+You'll need Python 3.8+, CMake, Ninja, a C++20 compiler (clang), OpenGL 4.3 and SDL3 (which gets built from source into `build/deps` if your system has no SDL3 development files). Linux is what I develop this on.
 
 ```sh
 git clone --recursive git@github.com:Coockie1173/Janus-Project.git     # or: git submodule update --init
@@ -133,7 +133,7 @@ A real **Wii Remote** with its Nunchuk works too, the way it does on the Wii: th
 ## Minimal system requirements
 - 64-bit Windows 10/11 or Linux (glibc 2.38, so roughly 2024 or newer)
 - A CPU with AVX2 (roughly 2015 or newer), or on Windows any CPU with SSE4.2 (roughly 2009 or newer) using the `win64-old-cpu` zip
-- An NVIDIA or AMD GPU with OpenGL 4.5 and up-to-date drivers
+- An NVIDIA or AMD GPU with OpenGL 4.3 or newer (4.5 runs best) and up-to-date drivers
 
 > [!CAUTION]
 > **INTEL INTEGRATED GPUS ARE NOT SUPPORTED, SUPPORT WILL NOT BE ADDED.**

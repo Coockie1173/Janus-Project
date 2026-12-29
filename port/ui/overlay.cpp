@@ -259,7 +259,7 @@ void init(SDL_Window* win, void* gl) {
     ImGui::GetIO().Fonts->AddFontDefault(); //the window's font, the settings menu adds its own after it
     g_show_state = std::getenv("GE_STATE") != nullptr;
     ImGui_ImplSDL3_InitForOpenGL(win, gl);
-    ImGui_ImplOpenGL3_Init("#version 450");
+    ImGui_ImplOpenGL3_Init("#version 430");
     g_source = find_dmw();
     if (g_source.empty()) g_error = "no .dmw file (put one in the project's folder, or set GE_DMW)";
     else if (dmw_load(g_source, g_watches, g_error))
