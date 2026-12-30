@@ -985,6 +985,19 @@ its name: the name's pointer (the scoreboard's +0xC + 4 * slot) is one to "name 
 the call, the slot's player found by the controller's +0x998 (`PingOfSlot`).
 `show_ping` / `set_show_ping` are the setting (`GE_PING`).
 
+### `net/stageedits.cpp`
+
+The server's small changes to the disc's level files: spawns, triggers, baked light. The file's
+format is in the source's head. `ge_geofile_loaded` and `ge_geosection_loaded` run with a level
+file (or a section streamed in play) read and not linked up yet; `Edit` finds its entry by the
+file's hash and the section, checks every range and the CRC of the disc's bytes there, then makes
+the edits. One that doesn't fit is left out whole, with a line in the log. Only in network games
+that aren't modded.
+
+`net.cpp` asks for the file after the live patch's manifest with the game's own patch task
+(`AskForEdits`: `StageEditsUS0R.bin`, then `_2` and on, 16 KB each; `EditsCame` puts them
+together). `GE_STAGE_EDITS=FILE` uses that file in any game instead.
+
 ### sound/: `audiopacks.cpp`, `audiopacks.h`, `samples.cpp`, `musx.cpp`, `dsp.cpp`, `soundfile.cpp`, `codecs.cpp` (and `mods/filelist.cpp`)
 
 Audio packs: `.wav` (`.ogg`, `.mp3`, `.flac` with `tools/get_audio_codecs.sh`'s decoders) files in
@@ -1145,6 +1158,7 @@ Options (the launcher sets these from its settings):
 | `GE_CUSTOM=H,D,R,P[,K]`, `GE_CUSTOM_ON=1` | 007 Custom's sliders (enemy health, damage, reaction speed, hit protection; K 0: no headshots that kill), and every mission played with them |
 | `GE_MOUSE_EVERYWHERE=1`, `GE_NOCLIP=1`, `GE_STAMINA=1`, `GE_COLLISION=1`, `GE_TRIGGERS=1`, `GE_TRIGGERS_XRAY=1`, `GE_TRIGGER_TYPES=off,+13` | cheats |
 | `GE_HOSTS=F`, `GE_NETLOG=1` | the hosts file, the network log |
+| `GE_STAGE_EDITS=F` | the server's stage edits from that file, in any game |
 | `GE_GECKO=F`, `GE_GECKO_EXTRA=F[:F...]` | gecko code files |
 | `GE_SETTINGS=N` | start with the settings menu open on page N |
 | `GE_DMW=F`, `GE_OVERLAY=1`, `GE_STATE=1` | the debug overlay |
