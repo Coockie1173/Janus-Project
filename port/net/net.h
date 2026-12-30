@@ -37,6 +37,12 @@ void outpost_from_patch(const std::vector<std::pair<uint32_t, uint32_t>>& pokes,
 bool outpost_poke(uint32_t at); //a poke done by outpost.cpp
 bool outpost_data(uint32_t at); //one of its table's or records' words: made, it is read from there
 
+//stageedits.cpp
+void install_stage_edits(); //the server's changes to the disc's level files, made as they load
+uint32_t stage_edits_size(const std::vector<uint8_t>& first); //how long the whole file is by its first piece, 0 when it isn't one
+void stage_edits_take(const std::vector<uint8_t>& file); //the server's, whole
+void stage_edits_forget(); //it has none
+
 //owned.cpp
 void install_owned(); //client-owned players online
 //hits.cpp

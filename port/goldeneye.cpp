@@ -106,6 +106,7 @@ void install() {
     rt_log("goldeneye: Janus-Project %s", GE_VERSION);
     install_hosts();
     install_live_patch();
+    install_stage_edits();
     install_command_time();
     install_blend_time();
     install_ping();

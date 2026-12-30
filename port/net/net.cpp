@@ -222,15 +222,23 @@ void AskForNext(PPCContext& c, uint32_t index)
 	rt_log("goldeneye: the live patch's file %u can't be asked for", index);
 }
 
-//the manifest is asked for with that task too, under its own name. the task gives a file that came to
-//_APPLYING_PATCH_, and is just done when there's none: seen by its state after its step
+//the manifest is asked for with that task too, under its own name, and after it the stage edits
+//(stageedits.cpp), a piece at a time. the task gives a file that came to _APPLYING_PATCH_, and is just
+//done when there's none: seen by its state after its step
 const char kManifestName[] = "patch_manifest.json";
 const uint32_t kPatchNameSite = 0x8021EE3C; //the task's file name is in r5
 const uint32_t kStrictNat = 0x806EBC1C; //ShowNATOnConnect: a finished patch task has a wait after it by this, the patch's own had it
-struct ManifestAsked
+struct FileAsked
 {
 	uint32_t task{ 0 }; //the task that gets it, 0 when none does
 	bool running{ false }; //its step is, now
+	std::string name;
+	uint32_t piece{ 0 }; //of the stage edits, from 1, 0 for the manifest
+};
+FileAsked g_asked;
+std::vector<uint8_t> g_edits; //their pieces so far
+struct ManifestAsked
+{
 	uint32_t game{ 0 }, version{ 0 }; //the patch's it's about
 	Pokes pokes;
 };
@@ -239,28 +247,74 @@ PPCFunc orig_patch_task{ nullptr };
 
 void ManifestFileName(PPCContext& c)
 {
-	if (!g_manifest.running) return;
-	for (uint32_t i = 0; i < sizeof kManifestName; ++i) st8(kChainName + i, (uint8_t)kManifestName[i]);
+	if (!g_asked.running) return;
+	for (uint32_t i = 0; i <= g_asked.name.size(); ++i) st8(kChainName + i, (uint8_t)g_asked.name.c_str()[i]);
 	c.r[5] = kChainName;
+}
+
+bool AskForFile(PPCContext& c, const std::string& name, uint32_t piece)
+{
+	g_asked = {};
+	if (!orig_patch_task) return false;
+	g_asked.task = QueuePatchTask(c);
+	g_asked.name = name;
+	g_asked.piece = piece;
+	if (!g_asked.task) rt_log("goldeneye: the server's %s can't be asked for", name.c_str());
+	return g_asked.task != 0;
+}
+
+//"StageEditsUS0R.bin", then "StageEditsUS0R_2.bin"
+void AskForEdits(PPCContext& c, uint32_t piece)
+{
+	const uint32_t token = ld32(kNameToken);
+	std::string name = "StageEdits";
+	for (uint32_t i = 0; i < 4 && guest_ptr(token); ++i) name += (char)ld8(token + i);
+	if (piece > 1) name += "_" + std::to_string(piece);
+	else g_edits.clear();
+	if (!AskForFile(c, name + ".bin", piece)) stage_edits_forget();
+}
+
+//(a piece of them, kPatchSize bytes)
+void EditsCame(PPCContext& c, uint32_t file)
+{
+	const uint32_t piece = std::exchange(g_asked, {}).piece;
+	for (uint32_t i = 0; i < kPatchSize; ++i) g_edits.push_back(ld8(file + i));
+	const uint32_t size = stage_edits_size(g_edits);
+	if (size > g_edits.size())
+	{
+		AskForEdits(c, piece + 1);
+		return;
+	}
+	stage_edits_forget();
+	stage_edits_take(g_edits);
+	g_edits.clear();
 }
 
 void PatchTask(PPCContext& c)
 {
 	const uint32_t task = c.r[3];
-	if (!g_manifest.task || task != g_manifest.task)
+	if (!g_asked.task || task != g_asked.task)
 	{
 		orig_patch_task(c);
 		return;
 	}
 	const uint32_t nat = ld32(kStrictNat);
 	st32(kStrictNat, 0);
-	g_manifest.running = true;
+	g_asked.running = true;
 	orig_patch_task(c);
-	g_manifest.running = false;
+	g_asked.running = false;
 	st32(kStrictNat, nat);
-	if (g_manifest.task != task || ld32(task + kTaskState) != kTaskDone) return;
-	rt_log("goldeneye: the server has no patch manifest: the live patch's parts are known by their words");
-	g_manifest = {};
+	if (g_asked.task != task || ld32(task + kTaskState) != kTaskDone) return;
+	const uint32_t piece = std::exchange(g_asked, {}).piece;
+	if (piece == 0)
+	{
+		rt_log("goldeneye: the server has no patch manifest: the live patch's parts are known by their words");
+		g_manifest = {};
+		AskForEdits(c, 1);
+		return;
+	}
+	rt_log("goldeneye: the server has no stage edits%s", piece > 1 ? " but their first part: left out" : "");
+	stage_edits_forget();
 }
 
 void ApplyPokes(const Pokes& all, size_t done, uint32_t game, uint32_t version, const PatchFeatures& features);
@@ -268,11 +322,9 @@ void ApplyPokes(const Pokes& all, size_t done, uint32_t game, uint32_t version, 
 void AskForManifest(PPCContext& c, const Pokes& all, uint32_t game, uint32_t version)
 {
 	g_manifest = {};
-	if (!orig_patch_task || std::getenv("GE_PATCH_FILE")) return;
-	g_manifest.task = QueuePatchTask(c);
-	if (!g_manifest.task)
+	if (std::getenv("GE_PATCH_FILE") || !AskForFile(c, kManifestName, 0))
 	{
-		rt_log("goldeneye: the server's patch manifest can't be asked for");
+		AskForEdits(c, 1);
 		return;
 	}
 	g_manifest.game = game;
@@ -309,9 +361,16 @@ void ManifestCame(uint32_t file)
 void ApplyPatch(PPCContext& c)
 {
 	const uint32_t patch = c.r[3];
-	if (g_manifest.running && guest_ptr(patch))
+	if (g_asked.running && guest_ptr(patch))
 	{
+		if (g_asked.piece)
+		{
+			EditsCame(c, patch);
+			return;
+		}
+		g_asked = {};
 		ManifestCame(patch);
+		AskForEdits(c, 1);
 		return;
 	}
 	if (guest_ptr(patch) && ld8(patch) == '{')
@@ -320,6 +379,7 @@ void ApplyPatch(PPCContext& c)
 		return;
 	}
 	g_manifest = {}; //a patch anew: one still asked for was about the last
+	g_asked = {};
 	if (!guest_ptr(patch))
 	{
 		rt_log("goldeneye: a live patch at %08X is not applied", patch);
@@ -355,6 +415,7 @@ void ApplyPatch(PPCContext& c)
 		character_from_patch(false);
 		estate_from_patch({}, PatchState::Off);
 		outpost_from_patch({}, PatchState::Off);
+		stage_edits_forget();
 		g_welcome = false;
 		g_patch_tick = 0;
 		g_chain = {};
