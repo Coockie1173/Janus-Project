@@ -4,7 +4,7 @@
 //GE_STICK="42-43:r1,0 45-46:l0,1" hold a stick (r or l, then x,y in -1..1 with y up)
 //GE_BUTTONS="66-66.3:0004 69-70:2000" hold classic buttons, KPAD's bits in hex (10000 on: Extra 1...)
 //(ZR 0004, ZL 0080, R 0200, L 2000, a 0010, b 0040, x 0008, y 0020)
-//GE_KEYS="5:F1 6:Down 7:Return 9:Left_Shift" press keys, SDL's names with _ for a space
+//GE_KEYS="5:F1 6:Down 7:Return 9:Left_Shift" press keys, SDL's names with _ for a space, + before one for shift
 //GE_MOUSEMOVE="66-67:300,0" fake mouse motion in pixels a second (x right, y down)
 //GE_DEV_FACE="90-150" turn the view to another player of the network game then (to see its body, to shoot it), dev builds only
 //GE_DEV_GATHER="6600-6900" hosting, put the other players 3 m in front of ours in those frames (port/net/net.cpp), dev builds only
@@ -86,7 +86,7 @@ void sleep_until_s(double t) {
 
 struct Hold { double a, b; char stick; float x, y; };
 
-struct KeyPress { double t; SDL_Scancode key; };
+struct KeyPress { double t; SDL_Scancode key; bool shift; };
 void KeysMain(std::vector<KeyPress> keys)
 {
 	for (const KeyPress& k : keys)
@@ -97,6 +97,7 @@ void KeysMain(std::vector<KeyPress> keys)
 			SDL_Event e{};
 			e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 			e.key.scancode = k.key;
+			e.key.mod = k.shift ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
 			e.key.down = down;
 			SDL_PushEvent(&e);
 			std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -724,10 +725,12 @@ void debug_install() {
             size_t colon = part.find(':');
             if (colon == std::string::npos) continue;
             std::string name = part.substr(colon + 1);
+            const bool shift = name.size() > 1 && name[0] == '+';
+            if (shift) name.erase(0, 1);
             std::replace(name.begin(), name.end(), '_', ' ');
             SDL_Scancode key = SDL_GetScancodeFromName(name.c_str());
             if (key == SDL_SCANCODE_UNKNOWN) rt_log("goldeneye: GE_KEYS: no key called %s", name.c_str());
-            else keys.push_back({std::atof(part.c_str()), key});
+            else keys.push_back({std::atof(part.c_str()), key, shift});
         }
         std::thread(KeysMain, keys).detach();
     }

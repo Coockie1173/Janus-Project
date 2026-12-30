@@ -174,7 +174,12 @@ const char* ButtonOf(uint32_t ch)
 std::string KeyFor(uint32_t ch, bool menu)
 {
 	const char* pButton = ButtonOf(ch);
-	return pButton ? KeyOf(pButton, menu) : std::string();
+	const std::string key = pButton ? KeyOf(pButton, menu) : std::string();
+	if (key.empty() || !keyboard_showing()) return key;
+	//the bound keys are typed with there, these do the same on it
+	for (const auto& [button, name] : { std::pair{ "B", "Esc" }, std::pair{ "X", "Backspace" }, std::pair{ "Y", "Shift" } })
+		if (!SDL_strcasecmp(pButton, button)) return std::string(1, kGoldOn) + "[" + name + "]" + kGoldOff;
+	return key;
 }
 
 bool IsButton(uint32_t ch, const char* button)
@@ -377,6 +382,7 @@ void StringSet(PPCContext& c)
 	static uint32_t labelString = 0; //the string whose button was left out, and the button
 	static uint16_t labelButton = 0;
 	uint32_t string = c.r[3], from = c.r[4];
+	if (std::vector<uint16_t> name; loadout_name(from, name)) { SetTo(c, name); return; }
 	bool button = false;
 	uint32_t count = 0;
 	for (; guest_ptr(from) && count < kMostPrompt && ld16(from + count * 2); ++count)

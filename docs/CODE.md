@@ -861,6 +861,18 @@ The game's prompts show the bound key in place of a controller button.
 | `StringSet` | hook: a button in any string set; a menu's lone button string is emptied and its key goes with the label set next |
 | `TextMsg` | `GE_TRACETEXT`: every text looked up, once |
 
+### `input/keyboard.cpp`
+
+The game's on-screen keyboard typed on with the real one, and loadout names of up to 24 characters.
+
+| Function | What |
+|---|---|
+| `keyboard_event(e)` | the renderer's thread: a key as the character it gives on the player's layout, queued while the page is up |
+| `Update` | hook on `ge_keyboard_update`: each character is looked up in the page's rows (80585558, 80585868) and pressed with `ge_keyboard_press` |
+| `Open`, `Ok` | hooks: page 7D000112 takes 24 characters, the name goes into the 16 the profile has (packed over 15) |
+| `loadout_name(from, name)` | a packed name unpacked, for `StringSet` in prompts.cpp |
+| `keyboard_frame()` | the bound keys press nothing while the page is up (`video_block_keys`) or a key typed there is still down |
+
 ### `cheats/collision.cpp`
 
 The collision viewer (a cheat). The level's collision triangles are gathered from the game's

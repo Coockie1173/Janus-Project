@@ -67,6 +67,13 @@ float lean_of_command(uint32_t cmd); //for the controller's +0x528 after ge_inpu
 std::string game_text(const PPCContext& c, uint32_t hash); //one of the game's texts, empty when it has none
 void install_prompts();
 
+//keyboard.cpp
+void install_keyboard();
+void keyboard_frame(); //once a frame
+bool keyboard_showing(); //the game's on-screen keyboard is up and takes the keys
+bool keyboard_event(const SDL_Event* e); //the game's on-screen keyboard is up: true for a key typed on it
+bool loadout_name(uint32_t from, std::vector<uint16_t>& name); //a long loadout name kept at from, unpacked. false for anything else
+
 //pointer.cpp
 void install_pointer();
 void pointer_frame(uint32_t frame); //once a frame

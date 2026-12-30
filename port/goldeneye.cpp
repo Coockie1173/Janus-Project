@@ -87,6 +87,7 @@ void each_frame(uint32_t frame) {
     mouse_frame(frame);
     custom_frame(frame);
     pointer_frame(frame);
+    keyboard_frame();
     net_frame();
     heap_frame();
     audio_packs_frame();
@@ -165,6 +166,7 @@ void install() {
     install_autosave();
     install_weapons();
     install_prompts();
+    install_keyboard();
     if (std::getenv("GE_TRACE")) {
         orig_main = ppc_hook("main", [](PPCContext& c) {
             rt_log("goldeneye: main() reached");

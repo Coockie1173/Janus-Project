@@ -231,3 +231,6 @@ at 8001ED10            # a record's type: Outpost's spawns kept, moved and turne
 bd_command_commit      # a command left out isn't kept in the ring: the host sees no gap and replays none (port/net/net.cpp)
 at 803DDCA4            # bdClient's send of a command: a joined console's go out kGameFps a second over WFC (port/net/net.cpp)
 at 803DDCA8            # after it: the command's own time back for our step
+ge_keyboard_open       # the game's on-screen keyboard: typed on with the real one, a loadout's name longer (port/input/keyboard.cpp)
+ge_keyboard_update
+ge_keyboard_ok

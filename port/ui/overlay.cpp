@@ -276,6 +276,7 @@ bool event(const SDL_Event* e) {
         if (!e->key.repeat) pictures_shoot();
         return true;
     }
+    if (keyboard_event(e)) return true; //typed on the game's keyboard, no hotkeys then
     if (tas_event(e)) return true; //TASLib's keys first, over the settings' hotkeys
     if (speedrun_event(e)) return true;
     if (settings_event(e)) return true;
