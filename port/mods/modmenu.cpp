@@ -74,8 +74,7 @@
 //80580670 starts with one more) gets rows made here with Character in place of Promotional Codes,
 //to a page made here with one choice row, the player's online character (port/net/character.cpp)
 //
-//after Connect to Nintendo WFC it gets Find Game (Vanilla) and Find Game (Modded) in place of Find Game.
-//Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
+//after Connect to Nintendo WFC its Find Game goes to a page made here with Vanilla and Modded. Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
 //that is, and once they are here on to where Find Game goes, with their pack installed and the
 //gamemodes' pages and versions as after Connect to WFC Modded. nothing else of that is on: it is the
 //game's own network game, a console can be in it (it has the same two items, from the server's patch)
@@ -195,7 +194,7 @@ const uint32_t kTextAboutSplitScreen = 0x430012A7, kTextGameAboutWfc = 0x430012A
 const uint32_t kTextVanilla = 0x4300F0B0, kTextAboutVanilla = 0x4300F0B1, kTextModded = 0x4300F0B2, kTextAboutModdedGame = 0x4300F0B3;
 const uint32_t kTextMapsSay = 0x4300F0B4, kTextAboutMapsSay = 0x4300F0B5;
 const uint32_t kKindNothing = 0x009D0000; //one of the game's own leftovers: only says so in its log
-const uint32_t kOnlineRows8 = 0x80580670, kOnlineHead8 = 12, kOnlineFoot8 = 20; //the online menu with eight slots, the game's
+const uint32_t kFindPage = 0x7D000DF8; //Find Game: Vanilla, Modded
 const double kAgain = 1.0; //the page was away that long: another try after one that failed
 const uint32_t kListClass = 0x7D030000; //a page that's a plain list (Multiplayer's)
 const uint32_t kKindSlot = 0x00A30000, kKindFoot = 0x00AA0000;
@@ -250,7 +249,8 @@ uint32_t g_character_rows = 0, g_character_row_count = 0;
 bool g_character_failed = false;
 std::atomic<bool> g_curated{false}; //Find Game (Modded) was lit last in the online menu
 std::atomic<double> g_maps_seen{-1.0e9}; //when the online maps' page was looked at last
-uint32_t g_maps_rows = 0, g_maps_row_count = 0, g_maps_item = 0, g_maps_says = 0, g_find_page = 0;
+uint32_t g_maps_rows = 0, g_maps_row_count = 0, g_maps_item = 0, g_maps_says = 0;
+uint32_t g_find_rows = 0, g_find_row_count = 0, g_find_item = 0, g_find_page = 0; //Find Game's page, and where the game's went
 int g_pack_before = -1; //the pack to go back to from the online maps
 
 uint32_t Alloc(const PPCContext& c, uint32_t bytes)
@@ -792,9 +792,9 @@ bool BuildCharacter(const PPCContext& c)
 //the online maps' page: one item, whose text says how far they are
 bool BuildMaps(const PPCContext& c)
 {
-	g_texts[kTextVanilla] = Text(c, "Find Game (Vanilla)");
+	g_texts[kTextVanilla] = Text(c, "Vanilla");
 	g_texts[kTextAboutVanilla] = Text(c, "Play on the game's own maps.");
-	g_texts[kTextModded] = Text(c, "Find Game (Modded)");
+	g_texts[kTextModded] = Text(c, "Modded");
 	g_texts[kTextAboutModdedGame] = Text(c, "Play on custom maps, with players on any system.");
 	g_texts[kTextAboutMapsSay] = Text(c, "New maps are downloaded first.");
 	g_maps_says = g_texts[kTextMapsSay] = Alloc(c, kLabelRoom * 2);
@@ -806,45 +806,32 @@ bool BuildMaps(const PPCContext& c)
 	if (!g_maps_item) return false;
 	Row(g_maps_item, kTextMapsSay, 0, 0, kKindNothing);
 	Row(g_maps_item + 2 * kRowSize, kTextAboutMapsSay, 0, 0, kKindAbout);
+	g_find_item = ListRows(c, 2, kTextFindGame, g_find_rows, g_find_row_count);
+	if (!g_find_item) return false;
+	Row(g_find_item + kRowSize, kTextModded, kMapsPageOnline, 0, kKindPage);
+	Row(g_find_item + 3 * kRowSize, kTextAboutVanilla, 0, 0, kKindAbout);
+	Row(g_find_item + 4 * kRowSize, kTextAboutModdedGame, 0, 0, kKindAbout);
 	g_maps_rows = rows;
 	return true;
 }
 
-//the online menu's rows with two Find Games for the one. again each frame: the server's live patch
-//changes the game's rows. false when they aren't as we know them
+//the online menu's rows with Find Game to a page of ours, Vanilla and Modded. again each frame: the
+//server's live patch changes the game's rows. false when they aren't as we know them
 bool FindRows(const PPCContext& c, OnlineMenu& m)
 {
-	uint32_t first = 0, foot = 0, find = 0;
-	for (uint32_t i = 0; i < m.count && !foot; ++i)
-	{
-		const uint32_t row = m.game + i * kRowSize, kind = ld32(row + kRowKind) & 0xFFFF0000;
-		if (kind == kKindSlot) first = i + 1;
-		if (kind == kKindFoot) foot = i;
-		if (ld32(row) == kTextFindGame) find = i;
-	}
-	if (!first || find < first || foot <= find || m.count < foot + 1 + (foot - first)) return false;
-	const uint32_t items = foot - first;
+	uint32_t find = 0;
+	while (find < m.count && ld32(m.game + find * kRowSize) != kTextFindGame) ++find;
+	if (find == m.count) return false;
 	if (!m.finds)
 	{
-		m.findCount = kOnlineHead8 + (items + 1) * 2 + 1;
-		m.finds = Alloc(c, m.findCount * kRowSize);
+		m.findCount = m.count;
+		m.finds = Alloc(c, m.count * kRowSize);
 		if (!m.finds) return false;
-		CopyRows(m.finds, kOnlineRows8, kOnlineHead8);
-		CopyRows(m.finds + (kOnlineHead8 + items + 1) * kRowSize, kOnlineRows8 + kOnlineFoot8 * kRowSize, 1);
 	}
-	uint32_t at = m.finds + kOnlineHead8 * kRowSize, about = at + (items + 2) * kRowSize;
-	for (uint32_t i = 0; i < items; ++i, at += kRowSize, about += kRowSize)
-	{
-		CopyRows(at, m.game + (first + i) * kRowSize, 1);
-		CopyRows(about, m.game + (foot + 1 + i) * kRowSize, 1);
-		if (first + i != find) continue;
-		g_find_page = ld32(at + kRowHash);
-		st32(at, kTextVanilla);
-		st32(about, kTextAboutVanilla);
-		at += kRowSize; about += kRowSize;
-		Row(at, kTextModded, kMapsPageOnline, 0, kKindPage);
-		Row(about, kTextAboutModdedGame, 0, 0, kKindAbout);
-	}
+	CopyRows(m.finds, m.game, m.count);
+	g_find_page = ld32(m.finds + find * kRowSize + kRowHash);
+	st32(m.finds + find * kRowSize + kRowHash, kFindPage);
+	Row(g_find_item, kTextVanilla, g_find_page, 0, kKindPage);
 	return true;
 }
 
@@ -863,6 +850,7 @@ void FindFrame(const PPCContext& c, uint32_t& data, uint32_t& count, OnlineMenu&
 		st32(page + kPageRows, rows);
 		st32(page + kPageRowCount, m.noFinds ? m.count : m.findCount);
 	}
+	if (!m.noFinds && !FindPage(data, count, kFindPage)) AddPage(c, data, count, kFindPage, g_find_rows, g_find_row_count, kListClass);
 	if (!m.noFinds && !FindPage(data, count, kMapsPageOnline)) AddPage(c, data, count, kMapsPageOnline, g_maps_rows, g_maps_row_count, kListClass);
 }
 

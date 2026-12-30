@@ -111,7 +111,7 @@ Where things are
     nand\           your saves and profiles (made on the first start). Back this up.
     keys.txt        key bindings
     settings.env    your settings (F1 writes them)
-    onlinemaps/     the maps of Find Game (Modded), downloaded when you pick it. It can be
+    onlinemaps/     the maps of Find Game > Modded, downloaded when you pick it. It can be
                     deleted, they are downloaded again.
     modpacks/       levels that aren't the game's own (.edb files), a folder or a .zip
                     for each modpack (modpacks/default, modpacks/my_pack.zip, ...). Extras > Mods in the game's menu
