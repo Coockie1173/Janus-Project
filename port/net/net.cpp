@@ -78,6 +78,8 @@ const uint32_t kWelcomeCaveWords[]{ 0x7D6802A6, 0x2C040000, 0x41820040, 0x3C0043
 	0x9421FFF0, 0x480D7F78 };
 const uint32_t kWelcomeCaveEnd = kWelcomeCave + sizeof kWelcomeCaveWords;
 std::atomic<bool> g_welcome{ false };
+const uint32_t kMapsMark = 0x80005778; //custom_maps.part's one write, the checksum of the code a console downloads
+std::atomic<bool> g_custom_maps{ false };
 //the tick (see below): a server's live patch can set it, 0 when it doesn't
 const uint32_t kNetTick = 0x806EFE0C;
 std::atomic<float> g_patch_tick{ 0 };
@@ -416,6 +418,7 @@ void ApplyPatch(PPCContext& c)
 		outpost_from_patch({}, PatchState::Off);
 		stage_edits_forget();
 		g_welcome = false;
+		g_custom_maps = false;
 		g_patch_tick = 0;
 		g_chain = {};
 		return;
@@ -551,11 +554,16 @@ void ApplyPokes(const Pokes& all, size_t done, uint32_t game, uint32_t version, 
 	character_from_patch(characters);
 	if (welcome != g_welcome) rt_log("goldeneye: the server's welcome message %s (the live patch)", welcome ? "on" : "off");
 	g_welcome = welcome;
+	bool maps = std::any_of(all.begin(), all.end(), [](const auto& poke) { return poke.first == kMapsMark && poke.second != 0; });
+	if (features.maps != PatchState::Words) maps = features.maps == PatchState::On;
+	if (g_custom_maps.exchange(maps) != maps) rt_log("goldeneye: the server's custom maps (Find Game > Modded) %s (the live patch)", maps ? "on" : "off");
 	rt_log("goldeneye: the server's live patch %08X (game version %08X, %u pokes): %u data writes made, %u done by the port%s%s%s%s, %u into code and %u elsewhere left out",
 		version, game, pokes, made, ours, owned ? " (client-owned players)" : "", shots ? " (who shot first)" : "", welcome ? " (welcome message)" : "", characters ? " (online characters)" : "", code, elsewhere);
 }
 
 } //namespace
+
+bool net_custom_maps() { return g_custom_maps; }
 
 uint32_t net_text(uint32_t hash)
 {

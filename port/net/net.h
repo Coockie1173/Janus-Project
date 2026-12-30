@@ -12,6 +12,7 @@ namespace ge
 void install_hosts();
 void install_live_patch(); //the server's patch of the game's code is left out
 uint32_t net_text(uint32_t hash); //a text the server's live patch gives (the welcome message's "%s"), 0 for the game's
+bool net_custom_maps(); //the server's live patch has Find Game > Modded (custom_maps.part)
 void install_blend_time(); //the others online are drawn to each update over a little more than the updates are apart
 void install_command_time(); //a player's step online keeps the part of a millisecond its command cuts off
 void net_command_filled(uint32_t input, uint32_t cmd); //after ge_command_fill: a joined console's commands spread out over WFC (input/look.cpp)

@@ -897,7 +897,8 @@ them with the game's own clip matrix in place of what the game draws in 3D.
 
 ### Find Game > Modded: the online maps (`mods/onlinemaps.cpp`, `mods/modmenu.cpp`, `mods/mods.cpp`)
 
-After Connect to Nintendo WFC the online menu's Find Game goes to a page with Vanilla and Modded. Modded is the game's own network
+After Connect to Nintendo WFC, when the server's live patch has `custom_maps.part` (`net_custom_maps()`, by the manifest or its write
+to `80005778`), the online menu's Find Game goes to a page with Vanilla and Modded; without it it's the game's own. Modded is the game's own network
 game with maps everyone has: a console gets the same two items and the same maps from the server's patch, and they play together.
 
 - `onlinemaps.cpp`: `online_maps_get()` starts a thread that reads `list.txt` of the GEWII-Mods release `maps` (over the launcher's

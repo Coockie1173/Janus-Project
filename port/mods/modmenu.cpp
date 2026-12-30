@@ -74,7 +74,7 @@
 //80580670 starts with one more) gets rows made here with Character in place of Promotional Codes,
 //to a page made here with one choice row, the player's online character (port/net/character.cpp)
 //
-//after Connect to Nintendo WFC its Find Game goes to a page made here with Vanilla and Modded. Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
+//after Connect to Nintendo WFC, when the server's live patch has custom_maps.part, its Find Game goes to a page made here with Vanilla and Modded. Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
 //that is, and once they are here on to where Find Game goes, with their pack installed and the
 //gamemodes' pages and versions as after Connect to WFC Modded. nothing else of that is on: it is the
 //game's own network game, a console can be in it (it has the same two items, from the server's patch)
@@ -872,7 +872,7 @@ void MapsFrame(const PPCContext& c)
 	const bool ready = online_maps_state() == OnlineMaps::kReady;
 	Write(g_maps_says, online_maps_says(), kLabelRoom);
 	Row(g_maps_item, kTextMapsSay, ready ? g_find_page : 0, 0, ready ? kKindPage : kKindNothing);
-	const bool on = ready && g_curated && !g_map_pool;
+	const bool on = ready && g_curated && !g_map_pool && net_custom_maps();
 	if (on && modpack_active() != pack) { g_pack_before = modpack_active(); modpack_select(pack); }
 	if (!on && pack >= 0 && modpack_active() == pack) modpack_select(g_pack_before);
 }
@@ -893,7 +893,7 @@ void OnlineMenuFrame(const PPCContext& c, uint32_t& data, uint32_t& count)
 	}
 	if (!Modded())
 	{
-		if (modpack_online() >= 0) return FindFrame(c, data, count, *mine);
+		if (modpack_online() >= 0 && net_custom_maps()) return FindFrame(c, data, count, *mine);
 		if (have == mine->game) return;
 		st32(page + kPageRows, mine->game);
 		st32(page + kPageRowCount, mine->count);
@@ -939,7 +939,7 @@ bool Modded()
 }
 
 //a network game with the online maps, Find Game (Modded)'s
-bool Curated() { return !g_map_pool && g_curated && modpack_online() >= 0 && modpack_active() == modpack_online() && !g_pool_failed; }
+bool Curated() { return net_custom_maps() && !g_map_pool && g_curated && modpack_online() >= 0 && modpack_active() == modpack_online() && !g_pool_failed; }
 
 //a gamemode's page gets the installed pack's maps after Connect to WFC Modded, the game's own otherwise
 void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)

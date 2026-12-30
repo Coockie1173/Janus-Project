@@ -31,11 +31,13 @@ const KnownPart kKnownParts[]{
 	{ "welcome_msg.part", "69a5b2aff0ad09e0a13de944e0822a372d3517edc7add4dd815784cc9b05c817", PatchFeature::Welcome, 1 },
 	{ "add_whites_estate.part", "d9735ed59567bba9871676b979ff7792e53fc82b8bbe1d6c9e5726d5e191e31b", PatchFeature::Estate, 1 },
 	{ "outpost_tc_spawns.part", "581bd750c112d4ab54308e34a2d88d158b71e8701d87226029c3430d498ed238", PatchFeature::Outpost, 1 },
+	{ "custom_maps.part", "5474e2426c9d833a3606802d0aa0a1c1284e1803edef6c729c970dfed01e781f", PatchFeature::Maps, 1 },
 };
 //a later one goes by how its name starts
 const std::pair<const char*, PatchFeature> kFamilies[]{
 	{ "client_owned", PatchFeature::Owned }, { "char_select", PatchFeature::Characters }, { "welcome_msg", PatchFeature::Welcome },
 	{ "add_whites_estate", PatchFeature::Estate }, { "outpost_tc_spawns", PatchFeature::Outpost },
+	{ "custom_maps", PatchFeature::Maps },
 };
 
 //as much of json as the manifest is, anything else in it is stepped over
@@ -177,7 +179,7 @@ bool read_patch_manifest(const std::string& json, PatchManifest& manifest, std::
 PatchFeatures patch_features(const PatchManifest& manifest)
 {
 	PatchFeatures f;
-	f.owned = f.characters = f.welcome = f.estate = f.outpost = PatchState::Off;
+	f.owned = f.characters = f.welcome = f.estate = f.outpost = f.maps = PatchState::Off;
 	for (const auto& [name, sum] : manifest.modules)
 	{
 		const PatchFeature feature{ Family(name) };
@@ -193,6 +195,7 @@ PatchFeatures patch_features(const PatchManifest& manifest)
 		case PatchFeature::Welcome: state = &f.welcome; break;
 		case PatchFeature::Estate: state = &f.estate; break;
 		case PatchFeature::Outpost: state = &f.outpost; break;
+		case PatchFeature::Maps: state = &f.maps; break;
 		case PatchFeature::None: break;
 		}
 		if (!state) continue;
