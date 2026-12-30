@@ -995,7 +995,7 @@ the edits. One that doesn't fit is left out whole, with a line in the log. Only 
 that aren't modded.
 
 `net.cpp` asks for the file after the live patch's manifest with the game's own patch task
-(`AskForEdits`: `StageEditsUS0R.bin`, then `_2` and on, 16 KB each; `EditsCame` puts them
+(`AskForEdits`: `StageEditsUS0R_1.bin`, then `_2` and on, 16 KB each; `EditsCame` puts them
 together). `GE_STAGE_EDITS=FILE` uses that file in any game instead.
 
 ### sound/: `audiopacks.cpp`, `audiopacks.h`, `samples.cpp`, `musx.cpp`, `dsp.cpp`, `soundfile.cpp`, `codecs.cpp` (and `mods/filelist.cpp`)

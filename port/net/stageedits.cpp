@@ -1,11 +1,11 @@
 //stage edits: the server's small changes to the disc's level files (spawns, triggers, baked light)
 //
-//net.cpp asks for the file after the live patch, "StageEditsUS0R.bin" and more pieces of 16 KB when it
-//is longer. it is made by the server's tools/make_stage_edit.py and build_stage_edits.py: a header of six
-//words (GESE, 1, the revision, the size packed, the size unpacked, the crc of what's unpacked), then an
+//net.cpp asks for the file after the live patch, "StageEditsUS0R_1.bin", and _2 and on when it is
+//longer than 16 KB. it is made by the server's tools/make_stage_edit.py and build_stage_edits.py: a header of six
+//words (GESE, 1, the revision, the size packed, the size unpacked, the crc of what's packed), then an
 //LZ4 block of entries, one for a level file (its hash) and a section of it (0 the part that stays
 //loaded, the others streamed in play), each with its edits:
-//  1 offset, length, the bytes    2 to, from, length    3 offset, colours, red, green, blue (0x100 is 1)
+//  1 offset, length, the bytes    3 offset, colours, red, green, blue (0x100 is 1)
 //
 //they go in when the file or the section has been read and the game hasn't linked it up yet
 //(ge_geofile_loaded, ge_geosection_loaded): its pointers are still offsets, nothing has looked at it. a
@@ -27,7 +27,7 @@ namespace
 const uint32_t kMark = 0x47455345, kFormat = 1; //"GESE"
 const uint32_t kHeaderSize = 24, kEntryWords = 5;
 const uint32_t kMostPacked = 0x10000, kMostUnpacked = 0x20000;
-enum Kind : uint32_t { kSet = 1, kCopy = 2, kTint = 3 };
+enum Kind : uint32_t { kSet = 1, kTint = 3 };
 
 //a file or section object: its info at +0xC (the memory at +0x3C, the size at +0x30), at +0x20 the file's
 //hash or the section's number, a section's file object at +0x24
@@ -88,7 +88,6 @@ size_t EditWords(const uint32_t* e, size_t left)
 	if (left < 4) return 0;
 	size_t words = 0;
 	if (e[0] == kSet) words = e[2] & 3 ? 0 : 3 + (size_t)e[2] / 4;
-	else if (e[0] == kCopy) words = 4;
 	else if (e[0] == kTint) words = 6;
 	return words <= left ? words : 0;
 }
@@ -119,17 +118,11 @@ bool Sound(const std::vector<uint32_t>& body)
 
 struct Range { uint32_t from, size; };
 
-//what an edit writes, and what it reads (size 0 for none)
-void Touches(const uint32_t* e, Range& writes, Range& reads)
+//what an edit writes
+Range Writes(const uint32_t* e)
 {
-	reads = { 0, 0 };
-	if (e[0] == kTint) writes = { e[1], e[2] > 0x3FFFFFFF ? ~0u : e[2] * 4 };
-	else if (e[0] == kSet) writes = { e[1], e[2] };
-	else
-	{
-		writes = { e[1], e[3] };
-		reads = { e[2], e[3] };
-	}
+	if (e[0] == kTint) return { e[1], e[2] > 0x3FFFFFFF ? ~0u : e[2] * 4 };
+	return { e[1], e[2] };
 }
 
 void ApplyEdit(uint32_t memory, const uint32_t* e)
@@ -137,12 +130,6 @@ void ApplyEdit(uint32_t memory, const uint32_t* e)
 	if (e[0] == kSet)
 	{
 		for (uint32_t i = 0; i < e[2]; i += 4) st32(memory + e[1] + i, e[3 + i / 4]);
-	}
-	else if (e[0] == kCopy)
-	{
-		std::vector<uint32_t> words(e[3] / 4);
-		for (size_t i = 0; i < words.size(); ++i) words[i] = ld32(memory + e[2] + uint32_t(i) * 4);
-		for (size_t i = 0; i < words.size(); ++i) st32(memory + e[1] + uint32_t(i) * 4, words[i]);
 	}
 	else
 	{
@@ -172,17 +159,13 @@ void Edit(uint32_t object, uint32_t file, uint32_t section)
 		size_t p = at + kEntryWords;
 		for (uint32_t i = 0; i < count; ++i, p += EditWords(&g_body[p], g_body.size() - p))
 		{
-			Range ranges[2];
-			Touches(&g_body[p], ranges[0], ranges[1]);
-			for (const Range& r : ranges)
+			const Range r = Writes(&g_body[p]);
+			if (r.from & 3 || r.size & 3 || r.from > size || r.size > size - r.from)
 			{
-				if (r.from & 3 || r.size & 3 || r.from > size || r.size > size - r.from)
-				{
-					rt_log("goldeneye: stage edit of %08X section %u is outside the file (%X, %X bytes of %X): left out", file, section, r.from, r.size, size);
-					return;
-				}
-				for (uint32_t k = 0; k < r.size; ++k) crc = CrcAdd(crc, ld8(memory + r.from + k));
+				rt_log("goldeneye: stage edit of %08X section %u is outside the file (%X, %X bytes of %X): left out", file, section, r.from, r.size, size);
+				return;
 			}
+			for (uint32_t k = 0; k < r.size; ++k) crc = CrcAdd(crc, ld8(memory + r.from + k));
 		}
 		if (~crc != g_body[at + 3])
 		{
@@ -223,10 +206,9 @@ bool Take(const std::vector<uint8_t>& file, const char*& why)
 	if (packed > file.size() - kHeaderSize || size == 0 || size > kMostUnpacked || size & 3) return false;
 	std::vector<uint8_t> bytes(size);
 	why = "it's damaged";
-	if (!Unpack(&file[kHeaderSize], packed, bytes)) return false;
 	uint32_t crc = ~0u;
-	for (uint8_t b : bytes) crc = CrcAdd(crc, b);
-	if (~crc != Be32(&file[20])) return false;
+	for (uint32_t i = 0; i < packed; ++i) crc = CrcAdd(crc, file[kHeaderSize + i]);
+	if (~crc != Be32(&file[20]) || !Unpack(&file[kHeaderSize], packed, bytes)) return false;
 	std::vector<uint32_t> body(size / 4);
 	for (size_t i = 0; i < body.size(); ++i) body[i] = Be32(&bytes[i * 4]);
 	if (!Sound(body)) return false;

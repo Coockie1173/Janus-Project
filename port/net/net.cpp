@@ -263,15 +263,14 @@ bool AskForFile(PPCContext& c, const std::string& name, uint32_t piece)
 	return g_asked.task != 0;
 }
 
-//"StageEditsUS0R.bin", then "StageEditsUS0R_2.bin"
+//"StageEditsUS0R_1.bin", then "StageEditsUS0R_2.bin"
 void AskForEdits(PPCContext& c, uint32_t piece)
 {
 	const uint32_t token = ld32(kNameToken);
 	std::string name = "StageEdits";
 	for (uint32_t i = 0; i < 4 && guest_ptr(token); ++i) name += (char)ld8(token + i);
-	if (piece > 1) name += "_" + std::to_string(piece);
-	else g_edits.clear();
-	if (!AskForFile(c, name + ".bin", piece)) stage_edits_forget();
+	if (piece == 1) g_edits.clear();
+	if (!AskForFile(c, name + "_" + std::to_string(piece) + ".bin", piece)) stage_edits_forget();
 }
 
 //(a piece of them, kPatchSize bytes)
