@@ -74,11 +74,18 @@
 //80580670 starts with one more) gets rows made here with Character in place of Promotional Codes,
 //to a page made here with one choice row, the player's online character (port/net/character.cpp)
 //
+//after Connect to Nintendo WFC it gets Find Game (Vanilla) and Find Game (Modded) in place of Find Game.
+//Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
+//that is, and once they are here on to where Find Game goes, with their pack installed and the
+//gamemodes' pages and versions as after Connect to WFC Modded. nothing else of that is on: it is the
+//game's own network game, a console can be in it (it has the same two items, from the server's patch)
+//
 //GE_MODS_PAGE=7D000045 Extras > Mods opens that page instead (to look at a page without going
 //through the menus that lead to it)
 #include "ge.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -182,6 +189,14 @@ const uint32_t kOnlineMenuPage = 0x7D000026;
 const uint32_t kTextPromoCodes = 0x430012B6; //its item that Character takes the place of
 //(or the server's live patch's Character row there, a choice of kCharacterSetting: net/character.cpp)
 const uint32_t kTextCharacter = 0x4300F0C1, kTextAboutCharacterItem = 0x4300F0C2, kTextAboutCharacter = 0x4300F0C3;
+const uint32_t kTextFindGame = 0x43000E6E; //its item
+const uint32_t kMapsPageOnline = 0x7D000DF9; //the online maps' page: how far their download is, then on to the gamemodes
+const uint32_t kTextAboutSplitScreen = 0x430012A7, kTextGameAboutWfc = 0x430012A9; //the Multiplayer menu's lines, the game's
+const uint32_t kTextVanilla = 0x4300F0B0, kTextAboutVanilla = 0x4300F0B1, kTextModded = 0x4300F0B2, kTextAboutModdedGame = 0x4300F0B3;
+const uint32_t kTextMapsSay = 0x4300F0B4, kTextAboutMapsSay = 0x4300F0B5;
+const uint32_t kKindNothing = 0x009D0000; //one of the game's own leftovers: only says so in its log
+const uint32_t kOnlineRows8 = 0x80580670, kOnlineHead8 = 12, kOnlineFoot8 = 20; //the online menu with eight slots, the game's
+const double kAgain = 1.0; //the page was away that long: another try after one that failed
 const uint32_t kListClass = 0x7D030000; //a page that's a plain list (Multiplayer's)
 const uint32_t kKindSlot = 0x00A30000, kKindFoot = 0x00AA0000;
 const uint32_t kAlloc = 0x803428C0; //(bytes, flags) -> a block of the game's heap
@@ -228,10 +243,15 @@ uint32_t g_custom_labels[kCustomSliders] = {};
 uint32_t g_custom_class = 0;
 bool g_custom_failed = false;
 
-struct OnlineMenu { uint32_t game, rows, count; }; //the game's rows of the online menu, ours made from them
+//the game's rows of the online menu, and ours made from them: with Character, with the two Find Games
+struct OnlineMenu { uint32_t game, count, rows, finds, findCount; bool noCharacter, noFinds; };
 std::vector<OnlineMenu> g_online_menus;
 uint32_t g_character_rows = 0, g_character_row_count = 0;
 bool g_character_failed = false;
+std::atomic<bool> g_curated{false}; //Find Game (Modded) was lit last in the online menu
+std::atomic<double> g_maps_seen{-1.0e9}; //when the online maps' page was looked at last
+uint32_t g_maps_rows = 0, g_maps_row_count = 0, g_maps_item = 0, g_maps_says = 0, g_find_page = 0;
+int g_pack_before = -1; //the pack to go back to from the online maps
 
 uint32_t Alloc(const PPCContext& c, uint32_t bytes)
 {
@@ -711,6 +731,7 @@ void CustomFrame(const PPCContext& c, uint32_t& data, uint32_t& count)
 }
 
 bool Modded();
+bool Curated();
 
 //one more page in the array: a new block, the game's old one is left as it is
 bool AddPage(const PPCContext& c, uint32_t& data, uint32_t& count, uint32_t hash, uint32_t rows, uint32_t rowCount, uint32_t kind)
@@ -768,25 +789,135 @@ bool BuildCharacter(const PPCContext& c)
 	return true;
 }
 
-//once a frame: after Connect to WFC Modded the online menu has Character, the game's own otherwise
+//the online maps' page: one item, whose text says how far they are
+bool BuildMaps(const PPCContext& c)
+{
+	g_texts[kTextVanilla] = Text(c, "Find Game (Vanilla)");
+	g_texts[kTextAboutVanilla] = Text(c, "Play on the game's own maps.");
+	g_texts[kTextModded] = Text(c, "Find Game (Modded)");
+	g_texts[kTextAboutModdedGame] = Text(c, "Play on custom maps, with players on any system.");
+	g_texts[kTextAboutMapsSay] = Text(c, "New maps are downloaded first.");
+	g_maps_says = g_texts[kTextMapsSay] = Alloc(c, kLabelRoom * 2);
+	for (const uint32_t text : { kTextVanilla, kTextAboutVanilla, kTextModded, kTextAboutModdedGame, kTextAboutMapsSay, kTextMapsSay })
+		if (!g_texts[text]) return false;
+	Write(g_maps_says, "", kLabelRoom);
+	uint32_t rows = 0;
+	g_maps_item = ListRows(c, 1, kTextModded, rows, g_maps_row_count);
+	if (!g_maps_item) return false;
+	Row(g_maps_item, kTextMapsSay, 0, 0, kKindNothing);
+	Row(g_maps_item + 2 * kRowSize, kTextAboutMapsSay, 0, 0, kKindAbout);
+	g_maps_rows = rows;
+	return true;
+}
+
+//the online menu's rows with two Find Games for the one. again each frame: the server's live patch
+//changes the game's rows. false when they aren't as we know them
+bool FindRows(const PPCContext& c, OnlineMenu& m)
+{
+	uint32_t first = 0, foot = 0, find = 0;
+	for (uint32_t i = 0; i < m.count && !foot; ++i)
+	{
+		const uint32_t row = m.game + i * kRowSize, kind = ld32(row + kRowKind) & 0xFFFF0000;
+		if (kind == kKindSlot) first = i + 1;
+		if (kind == kKindFoot) foot = i;
+		if (ld32(row) == kTextFindGame) find = i;
+	}
+	if (!first || find < first || foot <= find || m.count < foot + 1 + (foot - first)) return false;
+	const uint32_t items = foot - first;
+	if (!m.finds)
+	{
+		m.findCount = kOnlineHead8 + (items + 1) * 2 + 1;
+		m.finds = Alloc(c, m.findCount * kRowSize);
+		if (!m.finds) return false;
+		CopyRows(m.finds, kOnlineRows8, kOnlineHead8);
+		CopyRows(m.finds + (kOnlineHead8 + items + 1) * kRowSize, kOnlineRows8 + kOnlineFoot8 * kRowSize, 1);
+	}
+	uint32_t at = m.finds + kOnlineHead8 * kRowSize, about = at + (items + 2) * kRowSize;
+	for (uint32_t i = 0; i < items; ++i, at += kRowSize, about += kRowSize)
+	{
+		CopyRows(at, m.game + (first + i) * kRowSize, 1);
+		CopyRows(about, m.game + (foot + 1 + i) * kRowSize, 1);
+		if (first + i != find) continue;
+		g_find_page = ld32(at + kRowHash);
+		st32(at, kTextVanilla);
+		st32(about, kTextAboutVanilla);
+		at += kRowSize; about += kRowSize;
+		Row(at, kTextModded, kMapsPageOnline, 0, kKindPage);
+		Row(about, kTextAboutModdedGame, 0, 0, kKindAbout);
+	}
+	return true;
+}
+
+//after Connect to Nintendo WFC
+void FindFrame(const PPCContext& c, uint32_t& data, uint32_t& count, OnlineMenu& m)
+{
+	const uint32_t page = FindPage(data, count, kOnlineMenuPage);
+	if (!m.noFinds && ((!g_maps_rows && !BuildMaps(c)) || !FindRows(c, m)))
+	{
+		m.noFinds = true;
+		rt_log("goldeneye: the online menu's rows at %08X have no Find Game as we know it, no maps to pick", m.game);
+	}
+	const uint32_t rows = m.noFinds ? m.game : m.finds;
+	if (ld32(page + kPageRows) != rows)
+	{
+		st32(page + kPageRows, rows);
+		st32(page + kPageRowCount, m.noFinds ? m.count : m.findCount);
+	}
+	if (!m.noFinds && !FindPage(data, count, kMapsPageOnline)) AddPage(c, data, count, kMapsPageOnline, g_maps_rows, g_maps_row_count, kListClass);
+}
+
+//once a frame: the online maps, once they are downloaded, become the pack modpack_online
+void MapsFrame(const PPCContext& c)
+{
+	if (!g_maps_rows) return;
+	const int pack = modpack_online();
+	if (online_maps_state() == OnlineMaps::kHere)
+	{
+		const bool ok = pack >= 0 && pack < (int)g_menus.size() && modpack_online_fill(c, online_maps_folders());
+		if (ok)
+		{
+			ReadPool(pack);
+			g_menus[pack].version = online_maps_version();
+		}
+		online_maps_served(ok && g_menus[pack].anyPool);
+	}
+	const bool ready = online_maps_state() == OnlineMaps::kReady;
+	Write(g_maps_says, online_maps_says(), kLabelRoom);
+	Row(g_maps_item, kTextMapsSay, ready ? g_find_page : 0, 0, ready ? kKindPage : kKindNothing);
+	const bool on = ready && g_curated && !g_map_pool;
+	if (on && modpack_active() != pack) { g_pack_before = modpack_active(); modpack_select(pack); }
+	if (!on && pack >= 0 && modpack_active() == pack) modpack_select(g_pack_before);
+}
+
+//once a frame: after Connect to WFC Modded the online menu has Character, after Connect to Nintendo WFC the two Find Games
 void OnlineMenuFrame(const PPCContext& c, uint32_t& data, uint32_t& count)
 {
-	if (g_character_failed || !game_alloc) return;
+	if (!game_alloc) return;
 	const uint32_t page = FindPage(data, count, kOnlineMenuPage);
 	if (!page) return;
 	const uint32_t have = ld32(page + kPageRows);
-	auto mine = std::find_if(g_online_menus.begin(), g_online_menus.end(), [&](const OnlineMenu& m) { return m.rows == have; });
-	const bool modded = Modded();
-	if (!modded)
+	auto mine = std::find_if(g_online_menus.begin(), g_online_menus.end(), [&](const OnlineMenu& m) { return have == m.game || have == m.rows || have == m.finds; });
+	if (mine == g_online_menus.end())
 	{
-		if (mine != g_online_menus.end())
-		{
-			st32(page + kPageRows, mine->game);
-			st32(page + kPageRowCount, mine->count);
-		}
+		if (!have || g_online_menus.size() >= 8) return;
+		g_online_menus.push_back({ have, ld32(page + kPageRowCount), 0, 0, 0, false, false });
+		mine = g_online_menus.end() - 1;
+	}
+	if (!Modded())
+	{
+		if (modpack_online() >= 0) return FindFrame(c, data, count, *mine);
+		if (have == mine->game) return;
+		st32(page + kPageRows, mine->game);
+		st32(page + kPageRowCount, mine->count);
 		return;
 	}
-	if (mine != g_online_menus.end()) return;
+	if (have == mine->rows) return;
+	if (g_character_failed || mine->noCharacter)
+	{
+		st32(page + kPageRows, mine->game);
+		st32(page + kPageRowCount, mine->count);
+		return;
+	}
 	if (!g_character_rows && !BuildCharacter(c))
 	{
 		g_character_failed = true;
@@ -797,24 +928,20 @@ void OnlineMenuFrame(const PPCContext& c, uint32_t& data, uint32_t& count)
 	{
 		if (!AddPage(c, data, count, kCharacterPage, g_character_rows, g_character_row_count, kListClass)) return;
 	}
-	const uint32_t rowCount = ld32(FindPage(data, count, kOnlineMenuPage) + kPageRowCount);
-	auto made = std::find_if(g_online_menus.begin(), g_online_menus.end(), [&](const OnlineMenu& m) { return m.game == have; });
-	if (made == g_online_menus.end())
+	if (!mine->rows)
 	{
-		const uint32_t rows = OnlineMenuRows(c, have, rowCount);
-		if (!rows)
+		mine->rows = OnlineMenuRows(c, mine->game, mine->count);
+		if (!mine->rows)
 		{
-			g_character_failed = true;
-			rt_log("goldeneye: the online menu's rows at %08X have no Promotional Codes, no Character page", have);
+			mine->noCharacter = true;
+			rt_log("goldeneye: the online menu's rows at %08X have no Promotional Codes, no Character page", mine->game);
 			return;
 		}
-		g_online_menus.push_back({ have, rows, rowCount });
-		made = g_online_menus.end() - 1;
-		if (g_trace) rt_log("goldeneye: the online menu (rows %08X) has Character", have);
+		if (g_trace) rt_log("goldeneye: the online menu (rows %08X) has Character", mine->game);
 	}
 	const uint32_t entry = FindPage(data, count, kOnlineMenuPage);
-	st32(entry + kPageRows, made->rows);
-	st32(entry + kPageRowCount, made->count);
+	st32(entry + kPageRows, mine->rows);
+	st32(entry + kPageRowCount, mine->count);
 }
 
 bool Modded()
@@ -822,6 +949,9 @@ bool Modded()
 	const PackMenu* menu = Installed();
 	return g_map_pool && menu && menu->anyPool && !g_pool_failed;
 }
+
+//a network game with the online maps, Find Game (Modded)'s
+bool Curated() { return !g_map_pool && g_curated && modpack_online() >= 0 && modpack_active() == modpack_online() && !g_pool_failed; }
 
 //a gamemode's page gets the installed pack's maps after Connect to WFC Modded, the game's own otherwise
 void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
@@ -831,11 +961,11 @@ void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
 	if (!g_game_rows[mode]) g_game_rows[mode] = ld32(page + kPageRows);
 	const uint32_t game = g_game_rows[mode];
 	PackMenu* menu = Installed();
-	const bool on = Modded() && !menu->pool[mode].empty() && game_alloc;
+	const bool curated = Curated(), on = (Modded() || curated) && !menu->pool[mode].empty() && game_alloc;
 	//the live patch's Estate: its name is a row of a game page (Tree King's), not the pack's, so the pack's
 	//Conflict page gets a row for it, or the vote has it (its roster site) with no name (UNKNOWN MAP)
 	uint32_t estateText = 0;
-	const uint32_t estate = mode == 0 ? estate_conflict_row(estateText) : 0;
+	const uint32_t estate = mode == 0 && !curated ? estate_conflict_row(estateText) : 0;
 	uint32_t replaced = 0; //the rows made before the patch changed, still in the page
 	if (on && menu->poolRows[mode] && menu->poolEstate[mode] != estate) { replaced = menu->poolRows[mode]; menu->poolRows[mode] = 0; }
 	if (on && !menu->poolRows[mode])
@@ -879,8 +1009,8 @@ void ChooseFrame(const PPCContext& c, uint32_t data, uint32_t count, int which)
 		const uint32_t rows = ld32(data + i * kPageSize + kPageRows);
 		if (rows == game || std::any_of(g_menus.begin(), g_menus.end(), [&](const PackMenu& m) { return m.chooseRows[which] == rows; })) page = data + i * kPageSize;
 	}
-	if (!page || !g_any_pool || g_pool_failed || !game_alloc) return;
-	const bool on = Modded();
+	if (!page || (!g_any_pool && modpack_online() < 0) || g_pool_failed || !game_alloc) return;
+	const bool on = Modded() || Curated();
 	PackMenu* menu = Installed();
 	if (on && !menu->chooseRows[which])
 	{
@@ -892,7 +1022,7 @@ void ChooseFrame(const PPCContext& c, uint32_t data, uint32_t count, int which)
 			int mode = 0;
 			while (mode < kModeCount && kModes[mode].text != text) ++mode;
 			if (text == kTextClassic) mode = 0;
-			if (mode == kModeCount || !menu->pool[mode].empty() || modpack_vanilla(modpack_active())) items.push_back(i);
+			if (mode == kModeCount || !menu->pool[mode].empty() || (modpack_vanilla(modpack_active()) && modpack_active() != modpack_online())) items.push_back(i);
 		}
 		if (items.size() == kChooseItemCount) { made = game; menu->chooseRowCount[which] = kChooseRowCount; }
 		else
@@ -938,15 +1068,25 @@ uint32_t RandomMap(const PPCContext& c, uint32_t mode)
 	return call.r[3];
 }
 
+//a map drawn for the online maps can still be Mr. White's Estate, which the server's live patch puts
+//into Conflict's draw: a console with these maps has no name for it either, one of the maps instead
+uint32_t NextMap(const PPCContext& c, uint32_t mode)
+{
+	uint32_t map = RandomMap(c, mode), estateText = 0;
+	const uint32_t estate = Curated() ? estate_conflict_row(estateText) : 0;
+	for (int i = 0; i < kDraws && estate && map == estate; ++i) map = RandomMap(c, mode);
+	return map;
+}
+
 void PickNextMaps(PPCContext& c)
 {
 	const uint32_t match = c.r[3], mode = ld32(match + kMatchMode);
 	const uint32_t before[2] = { ld32(match + kMatchFirst), ld32(match + kMatchSecond) };
 	uint32_t first = before[0];
-	for (int i = 0; i < kDraws && (first == before[0] || first == before[1]); ++i) first = RandomMap(c, mode);
+	for (int i = 0; i < kDraws && (first == before[0] || first == before[1]); ++i) first = NextMap(c, mode);
 	uint32_t second = first;
-	for (int i = 0; i < kDraws && (second == first || second == before[0] || second == before[1]); ++i) second = RandomMap(c, mode);
-	for (int i = 0; i < kDraws && second == first; ++i) second = RandomMap(c, mode); //not a new one then, but another
+	for (int i = 0; i < kDraws && (second == first || second == before[0] || second == before[1]); ++i) second = NextMap(c, mode);
+	for (int i = 0; i < kDraws && second == first; ++i) second = NextMap(c, mode); //not a new one then, but another
 	st32(match + kMatchFirst, first);
 	st32(match + kMatchSecond, second);
 }
@@ -964,14 +1104,14 @@ void SessionExport(PPCContext& c)
 {
 	const uint32_t record = ld32(c.r[3] + kExportRecord);
 	orig_session_export(c);
-	if (!Modded() || !guest_ptr(record)) return;
+	if ((!Modded() && !Curated()) || !guest_ptr(record)) return;
 	st32(record + kRecordVersion, Version());
 	if (g_trace) rt_log("goldeneye: online: the session is advertised as version %08X", Version());
 }
 
 void FindQuery(PPCContext& c)
 {
-	if (Modded())
+	if (Modded() || Curated())
 	{
 		st32(c.r[3] + kTaskVersion, Version());
 		if (g_trace) rt_log("goldeneye: online: searching for games of version %08X", Version());
@@ -996,6 +1136,15 @@ uint32_t mods_menu_text(uint32_t hash)
 		const bool modded = hash == kTextAboutModded;
 		if (g_map_pool.exchange(modded) != modded && g_trace) rt_log("goldeneye: Multiplayer: %s is lit", modded ? "Connect to WFC Modded" : "Connect to Nintendo WFC");
 	}
+	//the online menu: which Find Game is lit. its page: the maps are downloaded, again when it's opened after a failure
+	if (hash == kTextAboutVanilla || hash == kTextAboutWfc || hash == kTextGameAboutWfc || hash == kTextAboutSplitScreen) g_curated = false;
+	if (hash == kTextAboutModdedGame || hash == kTextAboutMapsSay) g_curated = true;
+	if (hash == kTextAboutMapsSay)
+	{
+		const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (online_maps_state() == OnlineMaps::kIdle || now - g_maps_seen > kAgain) online_maps_get();
+		g_maps_seen = now;
+	}
 	//under a list of the packs: the pack that is lit, installed on the game's next frame
 	for (const uint32_t about : { kTextAboutPack, kTextAboutOnlinePack })
 		if (hash >= about && hash < about + (uint32_t)g_menus.size()) g_lit_pack = int(hash - about);
@@ -1009,7 +1158,7 @@ void mods_menu_frame(PPCContext& c)
 	uint32_t count = ld32(kPages + kPagesCount);
 	uint32_t data = ld32(kPages + kPagesData);
 	if (!guest_ptr(data) || count == 0 || count > kMostPages) return;
-	if (const int lit = g_lit_pack; lit >= 0 && lit != modpack_active())
+	if (const int lit = g_lit_pack; lit >= 0 && lit != modpack_active() && !Curated())
 	{
 		modpack_select(lit);
 		if (g_trace) rt_log("goldeneye: modpack %s is lit", modpack_name(lit).c_str());
@@ -1017,6 +1166,7 @@ void mods_menu_frame(PPCContext& c)
 	CustomFrame(c, data, count);
 	MultiplayerFrame(c, data, count);
 	OnlineMenuFrame(c, data, count);
+	MapsFrame(c);
 	for (int mode = 0; mode < kModeCount; ++mode) PoolFrame(c, data, count, mode);
 	for (int which = 0; which < 2; ++which) ChooseFrame(c, data, count, which);
 	const uint32_t extras = FindPage(data, count, kExtrasPage);
@@ -1091,6 +1241,7 @@ void install_mods_menu()
 	{
 		ListLevels(pack);
 		ReadPool(pack);
+		if (pack == modpack_online()) continue; //when its maps are here
 		if (modpack_vanilla(pack)) g_menus[pack].anyPool = g_any_pool = true; //a way online with the game's maps
 		g_mods_wanted |= !g_menus[pack].listed.empty() || g_menus[pack].anyPool;
 	}
@@ -1100,7 +1251,7 @@ void install_mods_menu()
 	if (const char* e = std::getenv("GE_MODS_PAGE")) g_mods_target = (uint32_t)std::strtoul(e, nullptr, 16);
 	random_map = ppc_lookup(kRandomMap);
 	if (random_map) ppc_hook("ge_pick_next_maps", PickNextMaps);
-	if (g_any_pool)
+	if (g_any_pool || modpack_online() >= 0)
 	{
 		orig_session_export = ppc_hook("ge_session_export", SessionExport);
 		orig_find_query = ppc_hook("ge_find_query", FindQuery);

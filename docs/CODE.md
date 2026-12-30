@@ -895,6 +895,22 @@ them with the game's own clip matrix in place of what the game draws in 3D.
 | `WorldDraw` | hook: takes the clip matrix as the player's world draw begins |
 | `collision_tick()` | the viewer goes off with the option or the level |
 
+### Find Game (Modded): the online maps (`mods/onlinemaps.cpp`, `mods/modmenu.cpp`, `mods/mods.cpp`)
+
+After Connect to Nintendo WFC the online menu has Find Game (Vanilla) and Find Game (Modded). Modded is the game's own network
+game with maps everyone has: a console gets the same two items and the same maps from the server's patch, and they play together.
+
+- `onlinemaps.cpp`: `online_maps_get()` starts a thread that reads `list.txt` of the GEWII-Mods release `maps` (over the launcher's
+  `Download`), gets the active maps that aren't here, checks size and SHA-256 and unpacks each into `onlinemaps/NAME/` through a
+  folder next to it; `ready.txt` has the zip's sum. `OnlineMaps` is the state, `online_maps_says()` the line the menu shows.
+- the version of such a game is `20000000 | sum over the maps of FNV-1a(the zip's sum in hex, the map's name)`. The console's code makes
+  the same number, so it can only change on both sides at once.
+- `mods.cpp`: the maps are one more pack (`modpack_online()`), empty until they are here. `modpack_online_fill` gives its files places
+  behind the other packs' in `Filelist.000` (up to `7FFF0000`, places are signed) and rows in the game's list (`game_file_list_add`: a new
+  array, the rows are sorted by hash). No hash is changed, a file with one that's taken is left out, as on the console.
+- `modmenu.cpp`: `FindRows` makes the online menu's rows from the game's each frame (the live patch changes those), `MapsFrame` fills
+  and installs the pack, `Curated()` is on from there: pools, Choose Game Mode, versions. `modded_lobby()` stays false.
+
 ### Mission Complete on a mod level (`mods/mods.cpp`)
 
 `MissionPage` (hook on `ge_mission_page`, `8025A8F0`): the page reads the last level's (`805D1808`) row

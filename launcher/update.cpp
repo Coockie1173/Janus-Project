@@ -712,6 +712,11 @@ namespace
 	}
 }
 
+bool Download(const std::string& Address, const std::function<bool(const char*, size_t)>& Sink, std::string& Error)
+{
+	return Get(Address, "application/octet-stream", Sink, Error);
+}
+
 std::string ThisCommit()
 {
 #ifdef GE_LAUNCH_PORTABLE

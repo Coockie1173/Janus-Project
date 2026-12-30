@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -39,6 +40,8 @@ namespace launcher
 		std::atomic<bool> Cancel{};
 	};
 
+	//a file over https, redirects followed and the certificates checked, handed over as it comes. Sink returning false stops it
+	bool Download(const std::string& Address, const std::function<bool(const char*, size_t)>& Sink, std::string& Error);
 	//the commit this build is from, empty in a checkout or a build with changes of its own
 	std::string ThisCommit();
 	//true with the release when it's another commit than this build and Skip, waiting

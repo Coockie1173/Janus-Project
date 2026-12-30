@@ -237,7 +237,7 @@ std::string StampOf(const std::filesystem::path& zip)
 	return std::to_string(size) + " " + std::to_string((long long)time);
 }
 
-bool Unpack(const std::filesystem::path& zipPath, const std::filesystem::path& to)
+bool Unpack(const std::filesystem::path& zipPath, const std::filesystem::path& to, bool whole = false)
 {
 	std::ifstream file(zipPath, std::ios::binary);
 	const std::vector<uint8_t> zip((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -251,6 +251,7 @@ bool Unpack(const std::filesystem::path& zipPath, const std::filesystem::path& t
 	std::string top;
 	for (const Entry& e : entries)
 	{
+		if (whole) break;
 		const size_t slash = e.name.find('/');
 		const std::string first = slash == std::string::npos ? std::string() : e.name.substr(0, slash + 1);
 		if (first.empty() || (!top.empty() && first != top)) { top.clear(); break; }
@@ -313,6 +314,15 @@ bool unzip_into(const std::string& zip, const std::string& folder)
 	std::filesystem::remove_all(utf8(folder), error);
 	std::filesystem::create_directories(utf8(folder), error);
 	return Unpack(utf8(zip), utf8(folder));
+}
+
+//the zip's files in a new folder, just as they are in it (an online map's: one folder may be all it has)
+bool unzip_folder(const std::string& zip, const std::string& folder)
+{
+	std::error_code error;
+	std::filesystem::remove_all(folder, error);
+	std::filesystem::create_directories(folder, error);
+	return Unpack(zip, folder, true);
 }
 
 } //namespace ge

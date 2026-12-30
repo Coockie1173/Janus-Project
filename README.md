@@ -67,6 +67,7 @@ A map with different things per gamemode (the golden gun only in Golden Gun, tea
 
 With a level in any of those folders, in any pack, the Multiplayer menu gets two ways to go online:
 - Connect to Nintendo WFC, with the game's own gamemodes and maps
+- Connect to Nintendo WFC > Find Game (Modded), with a picked set of custom maps that are downloaded for you (into `onlinemaps/`) the first time: everyone gets the same ones, whichever modpacks they have
 - Connect to WFC Modded, with yours: you pick a modpack first (Choose Modpack lists the packs that have maps), then Choose Game Mode only lists the gamemodes whose folder in that pack has a level in it, an empty (or missing) folder means the gamemode is gone from the list
 
 Modded games are kept apart from everyone else's: the game's version number for matchmaking is made from the pack's maps and their files (and every other file of the pack that isn't a level, like a map's geometry, and its custom weapons), so you only find players who picked the exact same pack (the log prints it once you search or host with it, `a network game with modpack ... is version ...`). Got a friend who can't find your lobby? Compare that number.

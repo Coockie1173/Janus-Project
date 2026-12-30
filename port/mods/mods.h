@@ -37,7 +37,9 @@ const std::string& modpack_name(int pack);
 const std::string& modpack_folder(int pack);
 const std::vector<ModLevel>& modpack_levels(int pack);
 const std::vector<ModLevel>& modpack_files(int pack);
-bool modpack_vanilla(int pack); //the last pack, "Vanilla": no folder, no files, the game's own maps online
+bool modpack_vanilla(int pack); //the pack "Vanilla": no folder, no files, the game's own maps online. true for modpack_online too
+int modpack_online(); //the last pack, Find Game (Modded)'s maps: no folder of its own and empty until they are here. -1 without room for it
+bool modpack_online_fill(const PPCContext& c, const std::vector<std::string>& folders); //its files, a folder a map. on the game's thread, once
 void modpack_select(int pack); //its files in place of the installed pack's. in the menus, on the game's thread
 bool modpack_serves(int pack, uint32_t hash); //the game gets that pack's file of the hash now, whichever pack is installed
 
@@ -49,11 +51,24 @@ struct FileList { std::vector<ListRow> rows; uint16_t buildType{}, lists{}; };
 bool file_list_read(const std::vector<uint8_t>& bin, FileList& list); //a list file's bytes, false when it isn't one
 std::shared_ptr<std::vector<uint8_t>> file_list_write(const FileList& list);
 uint32_t game_file_list(const char* file); //the game's copy of a list ("filelist.bin", "file_com.bin"), 0 until it has read it
+uint32_t game_file_list_bytes(uint32_t list, const std::vector<ListRow>& more); //the memory game_file_list_add needs
+void game_file_list_add(uint32_t list, std::vector<ListRow> more, uint32_t block); //new rows into the game's copy, which moves to the block
 int game_file_list_set(uint32_t list, const ListRow& row); //the row of its hash in the game's copy: -1 none, 1 the file is loaded now (it keeps what it has)
 
 //unzip.cpp
 bool unzip_pack(const std::string& zip, const std::string& folder); //a modpack's zip into its folder, when it changed
 bool unzip_into(const std::string& zip, const std::string& folder); //any zip into a new folder (the updater)
+
+bool unzip_folder(const std::string& zip, const std::string& folder); //a zip into a new folder, a folder around everything too
+
+//onlinemaps.cpp
+enum class OnlineMaps { kIdle, kBusy, kFailed, kHere, kReady, kNoRoom }; //kHere: downloaded, the game doesn't have them yet
+void online_maps_get(); //the maps of Find Game (Modded) are downloaded, on a thread. again after it failed
+OnlineMaps online_maps_state();
+void online_maps_served(bool ok); //the game has them, or there was no room
+std::string online_maps_says(); //how far it is, for the menu
+std::vector<std::string> online_maps_folders(); //a folder a map
+uint32_t online_maps_version(); //of a network game with them, the console's number
 
 //pictures.cpp
 void install_pictures(); //after install_mods

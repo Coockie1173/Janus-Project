@@ -23,9 +23,12 @@
 //characters/ the custom characters: their .txt files (port/mods/characters.cpp) and their bodies, mods too
 //audio/ an audio pack of its own, on while the pack is installed (port/sound/audiopacks.cpp)
 //
-//one more pack is always there, last: "Vanilla", with no folder and no files. installed, the game has
+//one more pack is always there: "Vanilla", with no folder and no files. installed, the game has
 //the disc's files only, and after Connect to WFC Modded its maps are the game's own: a network game of
 //this build (its online characters, bunnyhopping, ping) on the disc's maps (modmenu.cpp)
+//
+//and behind it the online maps (modpack_online): Find Game (Modded)'s, the same for everyone and downloaded
+//as the item is picked (onlinemaps.cpp), so its files get their places and rows while the game runs
 //
 //GE_MODPACKS=DIR the packs' folder (modpacks in the game's folder by default). a mods folder of an
 //older build, when there is no modpacks folder, is the pack "default"
@@ -131,6 +134,10 @@ std::vector<Pack> g_packs;
 int g_active = -1;
 const char* const kDefaultPack = "default";
 const char* const kVanillaPack = "Vanilla"; //the pack with no files, the disc's levels
+const char* const kOnlinePack = "Online Maps"; //Find Game (Modded)'s
+int g_online = -1; //that pack
+uint64_t g_room = 0, g_room_end = 0; //what's left in Filelist.000 for its files
+const uint64_t kPlacesEnd = 0x7FFF0000; //the game's places are signed
 const char* const kUnzipped = ".unzipped"; //where the zips' packs are unpacked, in the packs' folder
 const std::vector<ModLevel> kNone;
 const std::string kNoFolder;
@@ -448,7 +455,7 @@ void TextFind(PPCContext& c)
 //traces from 0.3 above each 1.3 down and, when one hits nothing, stops the game in an endless
 //loop at its end ("SpawnPoint @ ... is not in the map", which the release build doesn't print).
 //before it runs, a spawn point that hangs higher is put on the floor below it, and one with no
-//floor at all is logged, so the level's maker knows why the game stands still. a spawn point
+//floor at all is left out and logged for the level's maker. a spawn point
 //right over the line between two triangles of a floor falls through between them (a trace along
 //a shared edge hits neither): it is moved a little to the side first
 PPCFunc orig_spawn_setup = nullptr, make_ray = nullptr, trace_ray = nullptr;
@@ -545,7 +552,8 @@ void SpawnPointsSetup(PPCContext& c)
 			if (far >= 0.0f && far <= kTraceDown) continue;
 			if (far < 0.0f)
 			{
-				rt_log("goldeneye: the multiplayer spawn point at %.2f %.2f %.2f has no floor below it: the game stops on such a level, on purpose", x, y, z);
+				rt_log("goldeneye: the multiplayer spawn point at %.2f %.2f %.2f has no floor below it: left out, the game would stop on purpose", x, y, z);
+				st32(object + kObjectKind, 0);
 				continue;
 			}
 			const float floor = y + kTraceAbove - far;
@@ -890,7 +898,8 @@ void install_mods()
 		for (const ModLevel& level : g_disc_levels) rt_log("goldeneye: disc level %08X %s", level.hash, level.name.c_str());
 
 	FindPacks();
-	if (g_packs.empty()) return;
+	if (g_packs.empty()) g_packs.push_back({ kVanillaPack, {}, {}, {}, {} });
+	g_packs.push_back({ kOnlinePack, {}, {}, {}, {} });
 	if (!listed)
 	{
 		rt_log("goldeneye: mods: the disc has no Filelist.bin and Filelist.000");
@@ -948,6 +957,10 @@ void install_mods()
 		end = at + slot->room;
 		++slot;
 	}
+	g_room = (end + kSector - 1) & ~(kSector - 1);
+	g_room_end = std::max(g_room, kPlacesEnd);
+	DiscPart rest; rest.size = g_room_end - end; //zeros, for the online maps
+	if (rest.size) parts.push_back(rest);
 	for (Pack& pack : g_packs)
 	{
 		const size_t p = size_t(&pack - g_packs.data());
@@ -987,7 +1000,95 @@ void install_mods()
 		g_slots.clear();
 		return;
 	}
+	g_online = (int)g_packs.size() - 1;
 	Install(first);
+}
+
+//the online maps' files get their places while the game runs: a hash another pack has shares its place
+//when that's big enough, the others go behind all of them and get a row in the game's list. the maps
+//are the same on a console, which doesn't change a hash: a file with one that's taken is left out there too
+int modpack_online() { return g_online; }
+bool modpack_online_fill(const PPCContext& c, const std::vector<std::string>& folders)
+{
+	const uint32_t list = game_file_list("filelist.bin");
+	if (g_online < 0 || !list || !level_alloc) return false;
+	Pack& pack = g_packs[g_online];
+	pack.mods.clear(); pack.files.clear(); pack.levels.clear();
+	std::error_code error;
+	for (const std::string& folder : folders)
+	{
+		ReadFolder(folder, 0, pack.mods);
+		for (int mode = 0; mode < kModeCount; ++mode)
+		{
+			const std::filesystem::path sub = std::filesystem::path(folder) / kModeFolders[mode];
+			if (std::filesystem::is_directory(sub, error)) ReadFolder(sub, 1u << mode, pack.mods);
+		}
+	}
+	std::set<uint32_t> taken;
+	pack.mods.erase(std::remove_if(pack.mods.begin(), pack.mods.end(), [&](const Mod& mod)
+	{
+		if (!g_file_names.count(mod.hash) && taken.insert(mod.hash).second) return false;
+		rt_log("goldeneye: online maps: %s has the hash of another file (%08X), left out", mod.path.c_str(), mod.hash);
+		return true;
+	}), pack.mods.end());
+
+	std::vector<Slot> slots = g_slots;
+	std::vector<Row> fresh;
+	uint64_t at = g_room;
+	for (size_t m = 0; m < pack.mods.size(); ++m)
+	{
+		const Mod& mod = pack.mods[m];
+		auto slot = std::find_if(slots.begin(), slots.end(), [&](const Slot& s) { return s.hash == mod.hash; });
+		const bool isNew = slot == slots.end();
+		if (isNew)
+		{
+			slots.push_back({});
+			slot = slots.end() - 1;
+			slot->hash = mod.hash;
+			slot->mods.assign(g_packs.size(), -1);
+		}
+		slot->mods[g_online] = (int)m;
+		if (isNew || slot->room < mod.size)
+		{
+			slot->at = at; slot->room = mod.size; slot->shown = -2;
+			at = (at + mod.size + kSector - 1) & ~(kSector - 1);
+		}
+		if (!isNew) continue;
+		Row row;
+		row.hash = mod.hash; row.size = mod.loaded; row.version = mod.version; row.flags = mod.flags;
+		row.places = { { uint32_t(slot->at), 0 } };
+		row.name = kNamePrefix + mod.name;
+		fresh.push_back(row);
+	}
+	if (at > g_room_end)
+	{
+		rt_log("goldeneye: online maps: they need %llu MB, %llu are left behind the modpacks", (unsigned long long)(at - g_room) >> 20, (unsigned long long)(g_room_end - g_room) >> 20);
+		return false;
+	}
+	if (!fresh.empty())
+	{
+		PPCContext call = c;
+		const uint32_t stack = c.r[1], frame = stack - 0x40;
+		st32(frame, stack);
+		call.r[1] = frame;
+		call.r[3] = game_file_list_bytes(list, fresh);
+		call.r[4] = 0;
+		level_alloc(call);
+		if (!guest_ptr(call.r[3])) { rt_log("goldeneye: online maps: no memory for the file list"); return false; }
+		game_file_list_add(list, fresh, call.r[3]);
+	}
+	g_room = at;
+	g_slots.swap(slots);
+	for (const Mod& mod : pack.mods)
+	{
+		pack.files.push_back({ mod.hash, mod.name, mod.path, mod.modes });
+		if ((mod.hash & 0xFFFF0000u) == kLevelFiles) pack.levels.push_back(pack.files.back());
+	}
+	auto byName = [](const ModLevel& a, const ModLevel& b) { return a.name != b.name ? a.name < b.name : a.path < b.path; };
+	std::sort(pack.files.begin(), pack.files.end(), byName);
+	std::sort(pack.levels.begin(), pack.levels.end(), byName);
+	rt_log("goldeneye: online maps: %zu file(s), %zu level(s), %zu of them new to the game", pack.files.size(), pack.levels.size(), fresh.size());
+	return true;
 }
 
 } //namespace ge

@@ -7,7 +7,7 @@
 //the game reads each list once (the file system 806EC2D0: +8 how many lists, +0xC the lists; a
 //list +0 its path, +0x24 how many files, +0x28 the files, 0x40 each by hash: +4 the size that
 //stays loaded, +8 where it starts and which .00N, four times, +0x28 the file object once it has
-//been asked for, +0x30 the hash, +0x34 the flags with the top bit the game's, +0x38 the version,
+//been asked for, +0x2C the list, +0x30 the hash, +0x34 the flags with the top bit the game's, +0x38 the version,
 //+0x3C how many places). a file object keeps a copy of the places (its +0xC: +4 each 0xC bytes)
 //and the size (+0x30)
 #include "ge.h"
@@ -23,8 +23,8 @@ const uint32_t kListVersion = 7;
 const uint32_t kNameKey = 0x16; //a name's byte is its letter - 0x16 + its row + its place
 
 const uint32_t kFileSystem = 0x806EC2D0, kSystemCount = 0x8, kSystemLists = 0xC;
-const uint32_t kListPath = 0x0, kListFileCount = 0x24, kListFiles = 0x28, kEntrySize = 0x40;
-const uint32_t kEntryLoaded = 0x4, kEntryPlaces = 0x8, kEntryFile = 0x28, kEntryHash = 0x30, kEntryFlags = 0x34, kEntryVersion = 0x38, kEntryPlaceCount = 0x3C;
+const uint32_t kListPath = 0x0, kListRoom = 0x1C, kListFileCount = 0x24, kListFiles = 0x28, kEntrySize = 0x40;
+const uint32_t kEntryName = 0x0, kEntryLoaded = 0x4, kEntryPlaces = 0x8, kEntryFile = 0x28, kEntryList = 0x2C, kEntryHash = 0x30, kEntryFlags = 0x34, kEntryVersion = 0x38, kEntryPlaceCount = 0x3C;
 const uint32_t kPlaceSize = 0x8, kPlaceCount = 4, kFlagGame = 0x80000000;
 const uint32_t kFileInfo = 0xC, kFileLoaded = 0x14, kInfoPlaces = 0x4, kInfoPlaceSize = 0xC, kInfoSize = 0x30;
 
@@ -116,6 +116,46 @@ uint32_t game_file_list(const char* file)
 		if (name.size() >= want.size() && name.compare(name.size() - want.size(), std::string::npos, want) == 0) return list;
 	}
 	return 0;
+}
+
+//the rows are sorted by hash, so new ones need a new array. their names go behind it
+uint32_t game_file_list_bytes(uint32_t list, const std::vector<ListRow>& more)
+{
+	size_t bytes = (ld32(list + kListFileCount) + more.size()) * kEntrySize;
+	for (const ListRow& row : more) bytes += row.name.size() + 1;
+	return uint32_t(bytes);
+}
+
+void game_file_list_add(uint32_t list, std::vector<ListRow> more, uint32_t block)
+{
+	std::sort(more.begin(), more.end(), [](const ListRow& a, const ListRow& b) { return a.hash < b.hash; });
+	const uint32_t count = ld32(list + kListFileCount), files = ld32(list + kListFiles), all = count + uint32_t(more.size());
+	uint32_t name = block + all * kEntrySize, from = 0;
+	size_t next = 0;
+	for (uint32_t i = 0; i < all; ++i)
+	{
+		const uint32_t to = block + i * kEntrySize, old = files + from * kEntrySize;
+		if (next == more.size() || (from < count && ld32(old + kEntryHash) < more[next].hash))
+		{
+			for (uint32_t k = 0; k < kEntrySize; k += 4) st32(to + k, ld32(old + k));
+			++from;
+			continue;
+		}
+		const ListRow& row = more[next++];
+		for (uint32_t k = 0; k < kEntrySize; k += 4) st32(to + k, 0);
+		st32(to + kEntryName, name);
+		for (size_t k = 0; k <= row.name.size(); ++k) st8(name++, k < row.name.size() ? (uint8_t)row.name[k] : 0);
+		st32(to + kEntryLoaded, row.size);
+		for (uint32_t k = 0; k < kPlaceCount; ++k) { st32(to + kEntryPlaces + k * kPlaceSize, row.places[0].first); st32(to + kEntryPlaces + k * kPlaceSize + 4, row.places[0].second); }
+		st32(to + kEntryList, list);
+		st32(to + kEntryHash, row.hash);
+		st32(to + kEntryFlags, row.flags | kFlagGame);
+		st32(to + kEntryVersion, row.version);
+		st32(to + kEntryPlaceCount, 1);
+	}
+	st32(list + kListRoom, all);
+	st32(list + kListFiles, block);
+	st32(list + kListFileCount, all);
 }
 
 int game_file_list_set(uint32_t list, const ListRow& row)
