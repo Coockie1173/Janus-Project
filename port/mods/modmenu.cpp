@@ -36,7 +36,7 @@
 //which of the two it has is picked in the Multiplayer menu (7D000061, rows 8057E5A0: Split
 //Screen and Nintendo Wi-Fi Connection, which goes to page 7D000049). with a level in any of
 //those folders of any pack that page gets rows made here too: Split Screen, "Shared
-//online" to 7D000049 and "PC Port online" to Choose Modpack, a page made here with
+//Lobby" to 7D000049 and "PC Port Only Lobby" to Choose Modpack, a page made here with
 //the packs that have maps, each to 7D000049, and Vanilla (mods.cpp), which has no maps of its own:
 //every gamemode keeps the game's, the network game is still one of this build's. the line under the list that says what the lit item
 //is gets looked up as the item is lit, and each item has a text of its own for it: the one asked
@@ -44,14 +44,14 @@
 //
 //the gamemode is picked in Choose Game Mode (rows 8057FBE0: nine slots, the eight gamemodes and
 //Classic Conflict, each to its page of maps; and a second one at 8057FE60, to the search). which one was picked goes by the row's text
-//(menu_thread_80232df0), not by its place, so after PC Port online the page gets rows
+//(menu_thread_80232df0), not by its place, so after the PC Port Only Lobby the page gets rows
 //made here that leave out the gamemodes with no level in their folder. Classic Conflict has
 //Conflict's page, and with it Conflict's folder
 //
 //a console doesn't have those maps and stops on one, and so does someone with other files in
 //their pack. a network game has a version, 0x4F: the host's session is advertised with it and a
 //search asks the server for it (the queries are called ..._VERSIONPROTOCOL...). after PC Port
-//online both get a number made here from each gamemode's maps and the installed pack's
+//Only Lobby both get a number made here from each gamemode's maps and the installed pack's
 //bytes, so only those with the same pack find each other
 //
 //Extras also gets "Level Select" and "Multiplayer Maps", with mods or without: two more pages
@@ -69,14 +69,14 @@
 //the row's hash a setting's; port/gameplay/custom.cpp answers for these four) and "Start Mission", a
 //row of 007 Classic's kind. a slider's bar has no number, so its label is rewritten with it
 //
-//after PC Port online the online menu (7D000026, rows 80580468: Find Game, Choose Loadout,
+//after the PC Port Only Lobby the online menu (7D000026, rows 80580468: Find Game, Choose Loadout,
 //Agent Record, Party Invite, Region, Promotional Codes to 7D0000D6, Main Menu; a second set at
 //80580670 starts with one more) gets rows made here with Character in place of Promotional Codes,
 //to a page made here with one choice row, the player's online character (port/net/character.cpp)
 //
-//after Shared online, when the server's live patch has custom_maps.part, its Find Game goes to a page made here with Vanilla and Modded. Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
+//after the Shared Lobby, when the server's live patch has custom_maps.part, its Find Game goes to a page made here with Vanilla and Modded. Modded goes to a page made here that has the online maps downloaded (onlinemaps.cpp) and says how far
 //that is, and once they are here on to where Find Game goes, with their pack installed and the
-//gamemodes' pages and versions as after PC Port online. nothing else of that is on: it is the
+//gamemodes' pages and versions as after the PC Port Only Lobby. nothing else of that is on: it is the
 //game's own network game, a console can be in it (it has the same two items, from the server's patch)
 //
 //GE_MODS_PAGE=7D000045 Extras > Mods opens that page instead (to look at a page without going
@@ -171,7 +171,7 @@ const uint32_t kSplitScreenRow = 6, kSplitScreenAboutRow = 9;
 const uint32_t kTextMultiplayer = 0x43000C88; //the page's title, the game's
 const uint32_t kOnlinePage = 0x7D000049; //Nintendo Wi-Fi Connection
 const uint32_t kTextWfc = 0x4300F0F0, kTextWfcModded = 0x4300F0F1, kTextAboutWfc = 0x4300F0F2, kTextAboutModded = 0x4300F0F3;
-//the modpacks: Choose Modpack after PC Port online, a page of levels each in Extras > Mods
+//the modpacks: Choose Modpack after the PC Port Only Lobby, a page of levels each in Extras > Mods
 const uint32_t kOnlinePacksPage = 0x7D000DFB, kPackPages = 0x7D000E00, kMostPacks = 0x100;
 const uint32_t kTextChoosePack = 0x4300F0F8;
 const uint32_t kTextPack = 0x43030000, kTextAboutPack = 0x43031000, kTextAboutOnlinePack = 0x43032000; //+ the pack
@@ -230,7 +230,7 @@ bool g_failed = false;
 
 bool g_any_pool = false; //a pack has maps
 bool g_mods_wanted = false; //a pack has levels
-std::atomic<bool> g_map_pool{false}; //PC Port online was the item lit last
+std::atomic<bool> g_map_pool{false}; //PC Port Only Lobby was the item lit last
 uint32_t g_game_rows[kModeCount] = {}; //the game's own rows of each gamemode's page, as found
 uint32_t g_multiplayer_rows = 0, g_multiplayer_row_count = 0;
 bool g_pool_failed = false;
@@ -607,8 +607,8 @@ void MultiplayerFrame(const PPCContext& c, uint32_t data, uint32_t count)
 	const uint32_t page = FindPage(data, count, kMultiplayerPage);
 	if (page && game_alloc && !g_texts.count(kTextWfc))
 	{
-		g_texts[kTextWfc] = Text(c, "Shared online");
-		g_texts[kTextWfcModded] = Text(c, "PC Port online");
+		g_texts[kTextWfc] = Text(c, "Shared Lobby (Wii & PC Port)");
+		g_texts[kTextWfcModded] = Text(c, "PC Port Only Lobby");
 		g_texts[kTextAboutWfc] = Text(c, "Play online with players on any system.");
 		g_texts[kTextAboutModded] = Text(c, "Play online with others on the PC port, with the gamemodes and maps of a modpack, or the game's own.");
 	}
@@ -839,7 +839,7 @@ bool FindRows(const PPCContext& c, OnlineMenu& m)
 	return true;
 }
 
-//after Shared online
+//after the Shared Lobby
 void FindFrame(const PPCContext& c, uint32_t& data, uint32_t& count, OnlineMenu& m)
 {
 	const uint32_t page = FindPage(data, count, kOnlineMenuPage);
@@ -881,7 +881,7 @@ void MapsFrame(const PPCContext& c)
 	if (!on && pack >= 0 && modpack_active() == pack) modpack_select(g_pack_before);
 }
 
-//once a frame: after PC Port online the online menu has Character, after Shared online the two Find Games
+//once a frame: after the PC Port Only Lobby the online menu has Character, after the Shared Lobby the two Find Games
 void OnlineMenuFrame(const PPCContext& c, uint32_t& data, uint32_t& count)
 {
 	if (!game_alloc) return;
@@ -945,7 +945,7 @@ bool Modded()
 //a network game with the online maps, Find Game (Modded)'s
 bool Curated() { return net_custom_maps() && !g_map_pool && g_curated && modpack_online() >= 0 && modpack_active() == modpack_online() && !g_pool_failed; }
 
-//a gamemode's page gets the installed pack's maps after PC Port online, the game's own otherwise
+//a gamemode's page gets the installed pack's maps after the PC Port Only Lobby, the game's own otherwise
 void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
 {
 	const uint32_t page = FindPage(data, count, kModes[mode].page);
@@ -990,7 +990,7 @@ void PoolFrame(const PPCContext& c, uint32_t data, uint32_t count, int mode)
 	st8(kMapNames + kMapNamesBuilt, 0); //made again from the pages as it is next asked
 }
 
-//a Choose Game Mode after PC Port online: only the gamemodes the installed pack has maps for,
+//a Choose Game Mode after the PC Port Only Lobby: only the gamemodes the installed pack has maps for,
 //all of them with Vanilla
 void ChooseFrame(const PPCContext& c, uint32_t data, uint32_t count, int which)
 {
@@ -1126,7 +1126,7 @@ uint32_t mods_menu_text(uint32_t hash)
 	if (hash == kTextAboutModded || hash == kTextAboutWfc)
 	{
 		const bool modded = hash == kTextAboutModded;
-		if (g_map_pool.exchange(modded) != modded && g_trace) rt_log("goldeneye: Multiplayer: %s is lit", modded ? "PC Port online" : "Shared online");
+		if (g_map_pool.exchange(modded) != modded && g_trace) rt_log("goldeneye: Multiplayer: %s is lit", modded ? "PC Port Only Lobby" : "Shared Lobby");
 	}
 	//the online menu: which Find Game is lit. its page: the maps are downloaded, again when it's opened after a failure
 	if (hash == kTextAboutVanilla || hash == kTextAboutWfc || hash == kTextGameAboutWfc || hash == kTextAboutSplitScreen) g_curated = false;

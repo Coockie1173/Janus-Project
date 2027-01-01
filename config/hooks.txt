@@ -103,7 +103,7 @@ ge_text_find           # a text's row is looked up: a mod level's own team names
 ge_spawn_points_setup  # a level spawn points are gathered: one too far above the floor is put on it, one with no floor is left out (port/mods/mods.cpp)
 ge_level_picture       # a level select's picture is set: a mod level shows its own (port/mods/pictures.cpp)
 ge_lobby_picture       # a network game's map picture is looked up by name: a mod level has its own (port/mods/pictures.cpp)
-ge_session_export      # a host's session goes into the record it is advertised with: after PC Port online its version is the map pool's (port/mods/modmenu.cpp)
+ge_session_export      # a host's session goes into the record it is advertised with: after the PC Port Only Lobby its version is the map pool's (port/mods/modmenu.cpp)
 ge_find_query          # a search's query for the server is made: the same version is asked for (port/mods/modmenu.cpp)
 ge_object_step         # a physics object's step: one whose place isn't a number is left out (port/engine/sweep.cpp)
 ge_halt                # the game's halt, a loop on itself: the game ends with a report (port/engine/sweep.cpp)

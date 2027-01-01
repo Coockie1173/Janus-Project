@@ -578,7 +578,7 @@ uint32_t net_text(uint32_t hash)
 //ten a second
 //- in a modded game every console is the port: 30 a second (120 was more than the line and the
 //  host's frame could keep up with)
-//- over Shared online the server's live patch's, when it sets one, else the game's ten: the Wiis
+//- over the Shared Lobby the server's live patch's, when it sets one, else the game's ten: the Wiis
 //  there are hosts too, and a port host sending them 120 a second made them lag hard
 //the host can't send more often than it draws, so it's the most frames a second this console
 //runs at, when that's less (else its timer falls behind and sends every frame anyway)
@@ -649,8 +649,8 @@ void NoteUpdate()
 //what the host has (input/look.cpp)
 //writer and reader both read the two floats, so with ours in them the pitch goes as far as
 //the view does (12 bits then). every player in the game has to do the same: only between
-//players who came through PC Port online, whose games have a version of their own
-//that this is part of (modmenu.cpp, kPortProtocol). a game over Shared online stays the game's
+//players who came through the PC Port Only Lobby, whose games have a version of their own
+//that this is part of (modmenu.cpp, kPortProtocol). a game over the Shared Lobby stays the game's
 const uint32_t kNetPitchMin = 0x806EEDB4, kNetPitchMax = 0x806EEDB8;
 const float kGamePitchRange = 0.78539819f, kPortPitchRange = 1.48f;
 
@@ -720,7 +720,7 @@ void net_trace_controller(uint32_t ctrl, uint32_t player, bool own)
 		ldf(player + kEntityPlace + 4), ldf(player + kEntityPlace + 8), ldf(player + kEntityYaw), ldf(ctrl + kCtrlPitch), weapon, ldf(ctrl + kCtrlView), std::fmod(wall, 100000.0));
 }
 
-//the ping, in a game between players who came through PC Port online: a joined console's
+//the ping, in a game between players who came through the PC Port Only Lobby: a joined console's
 //bdClient (the game's own class of it, made by fn_801B4270: the pointer at 805D5474) has its
 //connection's statistics from +0x120, filled every frame by fn_801D6840; the float at +0x138
 //is the round trip to the host in seconds, the connection's own (fn_803FFDB0, its +0x3C, set
@@ -1104,7 +1104,7 @@ const double kMaxCommandMs = 255.0;
 struct CommandTime { uint32_t frame = ~0u; double left = 0; uint8_t sent = 0; };
 CommandTime g_commandTime;
 
-//a joined console over Shared online with client-owned players sends kGameFps commands a second, as
+//a joined console over the Shared Lobby with client-owned players sends kGameFps commands a second, as
 //a Wii does, not one a frame: at 144 the Wii hosting stepped our player 144 times a second and
 //lagged hard. bdClient still makes one every frame and steps our own player by it (smooth here);
 //only the send (803DDCA4, its +0x8C's vtable +0x10) is left out in between, the call taken to a

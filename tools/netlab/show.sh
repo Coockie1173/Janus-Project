@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/netlab/show.sh NAME [FIRST NUDGE]: a visible instance against the local server (pair.sh has how it is started), into
-# Golden Gun of PC Port online, then left to the keyboard and mouse for an hour. a first (the host), b 45 s later
+# Golden Gun of the PC Port Only Lobby, then left to the keyboard and mouse for an hour. a first (the host), b 45 s later
 # (show.sh a 150, show.sh b 120). a stick nudge of 0.2 s a minute keeps the one not played from being thrown out as idle.
 # GE_ZONELOG is on: F9 marks build/netlab/NAME/zones.log when somebody is gone
 cd "$(dirname "$0")/../.." || exit 1

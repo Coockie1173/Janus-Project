@@ -59,7 +59,7 @@ Bring your own disc: nothing of the game's files is in here. Start Play, then \"
 [ -n "$PACKS" ] && BODY="$BODY
 
 ## Modpacks (optional)
-Put the zip in the game's **modpacks** folder as it is (no unzipping). It shows up under Extras > Mods and PC Port online by its name.
+Put the zip in the game's **modpacks** folder as it is (no unzipping). It shows up under Extras > Mods and the PC Port Only Lobby by its name.
 $PACKS"
 [ -n "$AUDIO" ] && BODY="$BODY
 

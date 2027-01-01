@@ -1,4 +1,4 @@
-//no cheats online: going online (Shared online or PC Port online) switches every
+//no cheats online: going online (either lobby) switches every
 //one of the settings menu's Cheats page off and keeps it off, and the launcher's Cheats tab codes
 //stop running. a campaign level lifts it again
 //

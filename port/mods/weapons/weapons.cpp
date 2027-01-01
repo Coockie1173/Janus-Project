@@ -558,7 +558,7 @@ void WeaponPage(const PPCContext& c, uint32_t page)
 {
 	const uint32_t hash = ld32(page + kPageHash);
 	uint32_t rows = ld32(page + kPageRows), count = ld32(page + kPageRowCount);
-	//a pack's rows in it go back to the game's: outside a game over PC Port online (the others don't
+	//a pack's rows in it go back to the game's: outside a game over the PC Port Only Lobby (the others don't
 	//have them), and for another pack's
 	const int pack = modpack_active();
 	for (const auto& [which, made] : g_pages)

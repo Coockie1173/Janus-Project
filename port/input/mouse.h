@@ -28,7 +28,7 @@ const float kRadPerDegree = 0.01745329f;
 const uint32_t kAimBlend = 0xD10;
 const uint32_t kCtrlHostCopyOf = 0x98C, kCtrlHostCopy = 0x988; //a joined game's second controller, see controller_update
 extern uint32_t g_local_frame, g_local_ctrl; //the local controller as of that frame
-bool net_turns(); //a network game between players of PC Port online
+bool net_turns(); //a network game between players of the PC Port Only Lobby
 float aim_blend(uint32_t ctrl);
 float aim_sens_at(float blend);
 float aim_sens_scale(uint32_t ctrl);

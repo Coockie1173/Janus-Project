@@ -7,7 +7,7 @@ namespace ge
 {
 
 //modmenu.cpp
-bool modded_lobby(); //network games are the ones of PC Port online
+bool modded_lobby(); //network games are the ones of the PC Port Only Lobby
 void install_mods_menu(); //after install_mods
 void mods_menu_frame(PPCContext& c); //once a frame, on the game's thread
 uint32_t mods_menu_text(uint32_t hash); //the characters of one of the Mods menu's texts, 0 for any other

@@ -172,7 +172,7 @@ void BuildSettings()
 		draw_distance, [](float v) { set_draw_distance(v); g_dirty = true; }, 1, kDrawDistanceMax, 0.5f, 1);
 	drawDist.show = [show = drawDist.show](float v) { return v >= kDrawDistanceMax ? std::string("Unlimited") : show(v) + "x"; };
 	AddToggle(kScreen, "hud", "HUD", "Off: no crosshair, radar, health, ammunition or prompts, as in the game's cutscenes.", hud, set_hud);
-	AddToggle(kScreen, "show_ping", "Show Ping", "On: in a PC Port online game the scoreboard has every player's ping next to their name.", show_ping, set_show_ping);
+	AddToggle(kScreen, "show_ping", "Show Ping", "On: in a PC Port Only Lobby game the scoreboard has every player's ping next to their name.", show_ping, set_show_ping);
 
 	Setting& sens = AddRange(kControls, "mouse_sens", "Mouse Sensitivity", "How far the view turns for the mouse's motion. Off leaves the mouse free.",
 		mouse_sens, [](float v) { set_mouse_sens(v); g_dirty = true; }, 0, kMouseSensMax, 0.05f, 2);
@@ -319,8 +319,8 @@ void BuildSettings()
 	};
 	AddToggle(kForFun, "no_attachment_limit", "No Attachment Limit (Experimental)", "On: the Weapon Randomizer's weapons may have several attachments at once, each one a chance of its own. Some may break the view.", no_attachment_limit, set_no_attachment_limit);
 
-	//in a game someone else hosts through PC Port online the page shows the host's, and nothing on it changes
-	AddToggle(kBhop, "bunnyhop", "Bunnyhopping", "On: holding Jump hops whenever you touch the floor, and strafing in the air while turning adds speed, as in Half-Life. Steep ramps can be surfed. There is no sprint, you run at the base speed. In PC Port online the host's settings are everyone's.",
+	//in a game someone else hosts through the PC Port Only Lobby the page shows the host's, and nothing on it changes
+	AddToggle(kBhop, "bunnyhop", "Bunnyhopping", "On: holding Jump hops whenever you touch the floor, and strafing in the air while turning adds speed, as in Half-Life. Steep ramps can be surfed. There is no sprint, you run at the base speed. In the PC Port Only Lobby the host's settings are everyone's.",
 		[] { return bhop_locked() ? bunnyhop_now() : bunnyhop(); }, [](bool on) { if (!bhop_locked()) set_bunnyhop(on); });
 	AddToggle(kBhop, "bhop_prestrafe", "Pre-strafing", "On: the floor moves as in Half-Life too, so strafing while turning gains speed before the first hop, and a landing slides instead of stopping dead. Ground Accelerate and Friction set how much.",
 		bhop_prestrafe_now, [](bool on) { if (!bhop_locked()) set_bhop_prestrafe(on); });

@@ -189,14 +189,14 @@ damage = 2
 - its files go into the version of a modded network game, so only consoles with the same
   weapons find each other.
 
-Outside a modded network game (Shared online) the pages don't have them, and a loadout
+Outside a modded network game (Shared Lobby) the pages don't have them, and a loadout
 that has one gets its base when it is given; the profile isn't changed.
 
 **Checked**: Dam with it forced (`GE_RANDOMIZER_WEAPON=0200F000`): the AK drawn in the hands,
 45 / 360. Online, a host and a joiner against the local server: the weapon in Choose Primary
 Weapon, saved in Custom 1, picked in the match: the host holds it (fires, reloads, 45-round
 clip), and the joiner's copy of the host holds 0200F000 too (it held nothing before the network
-list had it). Through Shared online the same loadout spawns an AK-47.
+list had it). Through the Shared Lobby the same loadout spawns an AK-47.
 
 **Not checked**: what the joiner draws of the host's gun and hears of its shots (they never
 faced each other in the runs), damage done to another player, a silencer on one (the row has

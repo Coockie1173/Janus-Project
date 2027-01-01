@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/netlab/pair.sh SECONDS: two hidden instances in one network game against a local server:
-# a host (a) and, 45 s later, a joiner (b) with a console of its own, both through PC Port online
+# a host (a) and, 45 s later, a joiner (b) with a console of its own, both through the PC Port Only Lobby
 # and the first modpack ("default")
 # (find a game, none there, host one; the second finds the first's). everything lands in build/netlab
 #

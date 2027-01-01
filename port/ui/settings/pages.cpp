@@ -416,7 +416,7 @@ void build_pages() {
 	}
 	auto& hop = g_pages[kBhop].rows; //the jump right under its toggle
 	hop.insert(hop.begin() + std::min<size_t>(1, hop.size()), BindingRow((int)std::size(kActions) - 1));
-	hop.push_back({"Settings", "In PC Port online the host's are everyone's: a host sends its own, and in a game someone else hosts they're shown here and can't be changed. Yours are back after the game.",
+	hop.push_back({"Settings", "In the PC Port Only Lobby the host's are everyone's: a host sends its own, and in a game someone else hosts they're shown here and can't be changed. Yours are back after the game.",
 		[] { return std::string(bhop_map_locked() ? "The map's, locked" : bhop_locked() ? "The host's, locked" : "Yours"); }, {}, {}});
 	hop.push_back({"Defaults", "Every value above back to its own. The switch and the jump key stay as they are.", {}, {}, []
 	{
