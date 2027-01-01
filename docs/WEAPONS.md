@@ -102,7 +102,7 @@ nine hashes at 805730D0 (body, then the attachments by flag) and hides the rest.
 ### The loadout menu
 
 A loadout (profile 805DE788 + pad × 0x590, five of them) keeps keys: primary +0x148, secondary
-+0x15C, then gadgets +0x198 and attachments +0x1AC. The menu pages are rows of kind 0x10 with the
++0x15C, then gadgets +0x170, +0x184, +0x198 and attachments +0x1AC, +0x1C0. The menu pages are rows of kind 0x10 with the
 key as the row's hash (7D0000C0: 21 guns, 7D0000C1: the five pistols, 7D0000E8: all 26).
 `fn_80256A80` takes a pick out again unless the key is in the list at 80585C80 (key, name, about,
 picture number; six places a kind of gun: pistols, SMGs, heavy, rifles, snipers, with free places
@@ -110,6 +110,11 @@ picture number; six places a kind of gun: pistols, SMGs, heavy, rifles, snipers,
 2D 09 0F 2E 1E, not by the list). The game reads the list in three places only, each a search for
 one key over its 0x41 rows: `ge_loadout_info` (80256710), `ge_loadout_pick` (80256A80) and
 `ge_loadout_slot_name` (80256CF0, the name on a slot's row). Where a key sits means nothing to it.
+
+The attachments are +0x1AC the primary's and +0x1C0 the secondary's. The game's page for them (7D0000C5)
+only does the primary's; port/mods/weapons/attachment.cpp adds a row and a page for the secondary's.
+`ge_loadout_slot` (80256D80) answers where a page's pick is kept, `ge_loadout_locks` (80256EB0) greys out
+what the gun can't carry.
 
 A network game gives each player the weapons of its loadout row by key (`fn_800C2740` from
 fn_800C2530 and fn_8013B4E0), so every console in the game needs the same custom weapons.

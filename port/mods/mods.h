@@ -115,4 +115,10 @@ void install_loadout_panel(); //the game's own pictures of a loadout are left ou
 void loadout_menu_update(const PPCContext& c, uint32_t menu); //the menu's update, on the game's thread: what the chosen loadout has
 bool loadout_panel_showing(); //on the renderer's thread
 void loadout_panel_draw(); //inside the overlay's frame
+
+//weapons/attachment.cpp
+void install_secondary_attachment(); //the loadout editor has a row and a page for the secondary weapon's attachment
+void secondary_attachment_frame(const PPCContext& c); //once a frame, on the game's thread
+void secondary_attachment_check(const PPCContext& c, uint32_t menu, uint32_t item); //after a pick: none when the secondary can't carry it
+uint32_t secondary_attachment_text(uint32_t hash); //the characters of one of its texts, 0 for any other
 } //namespace ge

@@ -59,4 +59,14 @@ struct ListLend
 	uint32_t at{}; //the place lent, 0 none
 };
 
+//attachment.cpp: while ge_loadout_info runs, the loadout editor's rows of the secondary's attachment
+struct AttachmentInfo
+{
+	AttachmentInfo(uint32_t item, uint32_t menu, uint32_t& key); //key: what the line is asked for, the attachment's for its row
+	~AttachmentInfo();
+	AttachmentInfo(const AttachmentInfo&) = delete;
+	AttachmentInfo& operator=(const AttachmentInfo&) = delete;
+	uint32_t at{}, was{}; //a text of the items' list changed meanwhile, 0 none
+};
+
 } //namespace ge::weapons

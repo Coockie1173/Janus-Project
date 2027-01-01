@@ -436,7 +436,9 @@ bool IsGunPicture(uint32_t pixels)
 
 void Info(PPCContext& c)
 {
-	const uint32_t key = c.r[5];
+	uint32_t key = c.r[5];
+	const weapons::AttachmentInfo secondary(c.r[3], c.r[4], key);
+	c.r[5] = key;
 	const int64_t was = g_lit;
 	g_lit = GunOfKey(key);
 	if (g_trace && g_lit != was) rt_log("goldeneye: weapons: the loadout menu's lit row is %08X, its gun %llX", key, (long long)g_lit);

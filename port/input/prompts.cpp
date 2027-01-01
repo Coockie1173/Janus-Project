@@ -432,6 +432,7 @@ void TextMsg(PPCContext& c)
 	//the Mods menu's, the custom weapons' and characters' texts and the server's welcome aren't the game's: characters, the hash, a word
 	uint32_t own = mods_menu_text(hash);
 	if (!own) own = custom_weapon_text(hash);
+	if (!own) own = secondary_attachment_text(hash);
 	if (!own) own = custom_character_text(hash);
 	if (!own) own = net_text(hash);
 	if (own)

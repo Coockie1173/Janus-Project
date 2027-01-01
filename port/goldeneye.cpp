@@ -117,6 +117,7 @@ void install() {
     install_custom_characters();
     install_weapon_previews();
     install_loadout_panel();
+    install_secondary_attachment();
     install_mods_menu();
     install_custom();
     install_pointer();

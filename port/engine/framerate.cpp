@@ -140,6 +140,7 @@ void frame_tick(PPCContext& c) {
         mods_menu_frame(c);
         hits_frame(c);
         custom_weapons_frame(c);
+        secondary_attachment_frame(c);
         custom_characters_frame(c);
         pictures_frame();
     }

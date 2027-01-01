@@ -854,9 +854,12 @@ void LoadoutPick(PPCContext& c)
 		orig_loadout_pick(c);
 	}
 	const bool custom = std::any_of(g_weapons.begin(), g_weapons.end(), [&](const Weapon& w) { return w.key == wanted; });
-	if (!custom || ld32(slot) != kTorka || (!secondaryPage && !Pistol(wanted))) return;
-	st32(slot, wanted);
-	if (g_trace) rt_log("goldeneye: weapons: %08X kept as the secondary", wanted);
+	if (custom && ld32(slot) == kTorka && (secondaryPage || Pistol(wanted)))
+	{
+		st32(slot, wanted);
+		if (g_trace) rt_log("goldeneye: weapons: %08X kept as the secondary", wanted);
+	}
+	secondary_attachment_check(c, menu, item);
 }
 
 //the name of a loadout slot's weapon (fn_80256CF0: item, menu, page): the slot's key looked up in
@@ -987,6 +990,7 @@ void install_custom_weapons()
 {
 	g_trace = std::getenv("GE_TRACE") != nullptr;
 	ReadWeapons();
+	orig_loadout_pick = ppc_hook("ge_loadout_pick", LoadoutPick); //without weapons as well, for the secondary's attachment
 	if (g_weapons.empty()) return;
 	game_alloc = ppc_lookup(kAlloc);
 	row_insert = ppc_lookup(kRowInsert);
@@ -1002,7 +1006,6 @@ void install_custom_weapons()
 	if (g_traceGives) orig_node_point = ppc_hook("ge_node_point", NodePoint);
 	orig_script_set = ppc_hook("ge_script_set", ScriptSet);
 	orig_file_object = ppc_hook("ge_file_object", FileObject);
-	orig_loadout_pick = ppc_hook("ge_loadout_pick", LoadoutPick);
 	orig_slot_name = ppc_hook("ge_loadout_slot_name", SlotName);
 	get_file = ppc_lookup(kGetFile);
 	fix_up = ppc_lookup(kFixUp);
