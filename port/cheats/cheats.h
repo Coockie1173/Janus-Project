@@ -21,7 +21,7 @@ bool player_state(uint32_t& state, float& fallen, uint32_t& bodyFlags); //the lo
 
 //online.cpp
 void install_online_lock();
-bool cheats_locked(); //connecting to Nintendo WFC turned every cheat off, they stay off
+bool cheats_locked(); //going online turned every cheat off, they stay off
 void cheats_unlock_check(); //the local player of a campaign level was updated: they can be used again
 
 //cheats.cpp

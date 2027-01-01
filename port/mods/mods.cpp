@@ -1,7 +1,7 @@
 //mods: loose .edb files take the place of the disc's, or come on top of them
 //
 //they come in modpacks: a folder or a zip each in modpacks/ (modpacks/default, modpacks/NAME.zip), one of them
-//installed at a time. Extras > Mods and Connect to WFC Modded first ask which (modmenu.cpp). every
+//installed at a time. Extras > Mods and PC Port online first ask which (modmenu.cpp). every
 //hash of every pack has a place behind the end of Filelist.000 with room for each pack's file of it
 //and a row in the list from the start; a pack is installed by putting its files in those places
 //(disc_rewrite) and its rows into the game's copy of the list. a hash the pack hasn't got is the
@@ -12,7 +12,7 @@
 //
 //the levels among them can be picked in the game's menu: Extras > Mods (port/mods/modmenu.cpp)
 //a folder in it for each online gamemode (kModeFolders): the levels in conflict/ are the maps
-//Conflict has after Connect to WFC Modded, and so on. a file that is in more than one of them
+//Conflict has after PC Port online, and so on. a file that is in more than one of them
 //is the same mod once. what is in the mods folder itself is only in Extras > Mods
 //a map for several gamemodes is made as the game's own are (eurochef's ge new-map): its
 //geometry once, mg_yard.edb in the mods folder, and a small mt_yard.edb in each gamemode's
@@ -24,7 +24,7 @@
 //audio/ an audio pack of its own, on while the pack is installed (port/sound/audiopacks.cpp)
 //
 //one more pack is always there: "Vanilla", with no folder and no files. installed, the game has
-//the disc's files only, and after Connect to WFC Modded its maps are the game's own: a network game of
+//the disc's files only, and after PC Port online its maps are the game's own: a network game of
 //this build (its online characters, bunnyhopping, ping) on the disc's maps (modmenu.cpp)
 //
 //and behind it the online maps (modpack_online): Find Game (Modded)'s, the same for everyone and downloaded

@@ -31,7 +31,7 @@ bool multiplayer_game() {
 bool joined_game() {
     return network_game() && ld32(kNetState + 0x10) == 0;
 }
-//a network game between players who came through Connect to WFC Modded: a command carries the
+//a network game between players who came through PC Port online: a command carries the
 //mouse's turn (see net_command_look), the mouse turns the view itself there, joined or hosting
 bool net_turns() {
     return network_game() && modded_lobby();

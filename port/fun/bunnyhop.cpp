@@ -75,7 +75,7 @@
 //and friction takes it back. while that's no faster than the game's walk the player is the game's,
 //and a landing without the key slides on it instead of stopping dead
 //
-//online, through Connect to WFC Modded: the host's bunnyhopping is everyone's. the host steps
+//online, through PC Port online: the host's bunnyhopping is everyone's. the host steps
 //every player from their commands and a joined console steps its own ahead of it, so each
 //player has its hop of its own (Hopper) wherever it's stepped, and the jump key goes with the
 //command: the bits 31 (ours) and 30 (the key) of its +0x3C, which the game fills but never
@@ -86,7 +86,7 @@
 //plays by them while it's in the game and its menu shows them, locked; its own are kept for
 //later. with the host's off, or before they came, nobody hops. the others a joined console sees
 //are drawn towards where the host says they are, hops and all, nothing to do there
-//over Nintendo WFC (a console's game) it stays off
+//over Shared online (a console's game) it stays off
 //
 //the tank's mission is on foot: the game makes its player XItemHandler_PlayerTank where
 //ge_tank_level (800BFFB0) says the level is one, Bond himself (XItemHandler_PlayerNew) elsewhere.
@@ -403,7 +403,7 @@ void Refresh()
 	if (mode * 2 + g_now.on != said)
 	{
 		said = mode * 2 + g_now.on;
-		static const char* names[] = { "offline", "a game over Nintendo WFC, off", "hosting, ours go to the others", "joined, the host's" };
+		static const char* names[] = { "offline", "a game over Shared online, off", "hosting, ours go to the others", "joined, the host's" };
 		if (mode != kOffline) rt_log("goldeneye: bunnyhop: %s, %s%s", names[mode], g_now.on ? "on" : "off", mode == kJoined && !g_hostKnown ? " until the host's come" : "");
 	}
 	g_mode = mode;

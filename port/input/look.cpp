@@ -42,14 +42,14 @@ void set_pitch_limit(float limit) {
 }
 bool joined_game();
 //in a network game the pitch goes to the others as a number within a range (net.cpp): the
-//game's 45 degrees, ours between players who came through Connect to WFC Modded. a joined
+//game's 45 degrees, ours between players who came through PC Port online. a joined
 //player's own pitch comes back from the host through it (see controller_update), so past the
 //range the view got pulled back all the time. there it stops at the range's end instead
 bool net_turns();
 float pitch_limit() {
     return joined_game() || net_turns() ? net_pitch_range() : kPitchLimit;
 }
-//the host of a network game steps everyone's player with the two floats. over Nintendo WFC the
+//the host of a network game steps everyone's player with the two floats. over Shared online the
 //others keep theirs within the game's 45 degrees on their own consoles: with ours here a player
 //held up or down went on past it on the host, and came back that much later than on its console
 //so there only this console's own player gets ours
@@ -153,7 +153,7 @@ void mouse_look(uint32_t ctrl, uint32_t player) {
     }
 }
 
-//the mouse in a network game between players of Connect to WFC Modded
+//the mouse in a network game between players of PC Port online
 //a joined console's player is run three times: here on screen, here again as the host's copy
 //(stepped from what the host sent with the commands since), and on the host. all three go by
 //the command (bdUserCommand, filled by fn_801CA8B0, copied into the controller by
@@ -170,7 +170,7 @@ void mouse_look(uint32_t ctrl, uint32_t player) {
 //there and the yaw kept for ge_look_apply, which turns the player by it through its own rate
 //as the mouse's turn always went. the same on every machine, whoever's player it is
 //every console in the game has to read the two that way: it is part of the modded games'
-//version (kPortProtocol, modmenu.cpp). a game over Nintendo WFC stays the game's
+//version (kPortProtocol, modmenu.cpp). a game over Shared online stays the game's
 const uint32_t kCmdPitchTurn = 0x28, kCmdYawTurn = 0x2C; //in the command
 const uint32_t kCtrlLean = 0x528, kCtrlHeading = 0x52C; //where ge_input_copy puts them
 const uint32_t kCtrlPitch = 0xC64;
@@ -375,7 +375,7 @@ void mouse_stick(ClassicState& s) {
     //the sensitivity goes by this read's aim, every read
     bool zl = (s.buttons & kZL) != 0;
     float across = stick_sens_for(0, zl), up = stick_sens_for(1, zl); //0 is an axis the game has turned off
-    //through a scope over Nintendo WFC the mouse's speed tops out at kScopeTurnTimes the console's
+    //through a scope over Shared online the mouse's speed tops out at kScopeTurnTimes the console's
     float top_x = zl ? scope_top_rate(g_local_ctrl, 0) : -1, top_y = zl ? scope_top_rate(g_local_ctrl, 1) : -1;
     float want_x = top_x >= 0 ? std::clamp(rate_x, -top_x / kStickRate, top_x / kStickRate) : rate_x;
     float want_y = top_y >= 0 ? std::clamp(rate_y, -top_y / kStickRate, top_y / kStickRate) : rate_y;
@@ -419,7 +419,7 @@ template <int I> void look_sens(PPCContext& c) {
 //with (the game's view, the weapon's own angle: fov.cpp), and the stick's deflection is made
 //for it (mouse_stick): the two turn the same, as far as a stick goes through a scope
 //
-//a scope over Nintendo WFC: the host's own scope sensitivity is its table's 0.09 whatever this
+//a scope over Shared online: the host's own scope sensitivity is its table's 0.09 whatever this
 //console sent, and a full deflection of the stick turns 0.28 radians a second at that, far
 //slower than the mouse. so with a scope in the hand the aim goes to the host without the aim
 //bits (scope_command_hide): the host turns the player with the hip set (kStickSens), and here

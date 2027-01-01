@@ -1,4 +1,4 @@
-//online characters: through Connect to WFC Modded a player picks who they are in gamemodes without
+//online characters: through PC Port online a player picks who they are in gamemodes without
 //teams, on the Character page the online menu has in place of Promotional Codes (mods/modmenu.cpp)
 //
 //the picks: split screen's character list (805D1680, a list of the character sheet's rows: +0 the
@@ -34,7 +34,7 @@
 //updates (class 4, fn_801D42C0 > fn_801C4EF0), skin 0 from fn_800B4B90: guest read at 0. no skin goes
 //the way a body that can't be made does, 0
 //
-//over Nintendo WFC the same, when the server's live patch has it (charsel/build.py: the Wiis' own
+//over Shared online the same, when the server's live patch has it (charsel/build.py: the Wiis' own
 //code for it, with a Character row on the online menu in place of Promotional Codes, of setting
 //7D01F010 as ours): then the picks are split screen's roster's alone, as a Wii has no others, and go
 //as they do in a modded game, so a Wii and the port play together

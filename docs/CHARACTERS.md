@@ -1,6 +1,6 @@
 # Custom characters (Wii)
 
-A character of your own for network games of Connect to WFC Modded: a body made in Blender on one
+A character of your own for network games of PC Port online: a body made in Blender on one
 of the game's skeletons, picked on the online Character page. Addresses are the DOL's (SJBE52).
 
 ## Making one

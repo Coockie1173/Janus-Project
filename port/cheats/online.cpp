@@ -1,4 +1,4 @@
-//no cheats online: connecting to Nintendo WFC (either way in, the modded one too) switches every
+//no cheats online: going online (Shared online or PC Port online) switches every
 //one of the settings menu's Cheats page off and keeps it off, and the launcher's Cheats tab codes
 //stop running. a campaign level lifts it again
 //
@@ -25,7 +25,7 @@ void Lock()
 	const bool had = cheats_active();
 	g_locked = true;
 	settings_cheats_off();
-	rt_log("goldeneye: online: connecting to Nintendo WFC, cheats %s%s", had ? "switched off until a campaign level" : "locked until a campaign level",
+	rt_log("goldeneye: online: connecting, cheats %s%s", had ? "switched off until a campaign level" : "locked until a campaign level",
 		cheats_active() || god_mode() || noclip() ? " (one is still on!)" : "");
 	if (had) settings_say("Cheats are off online");
 }

@@ -119,7 +119,7 @@ Where things are
                     one that's loaded. A pack has a folder for each online game mode
                     (conflict, team_conflict, golden_gun, black_box, goldeneye, heroes,
                     license_to_kill, team_license_to_kill): the levels in one are that
-                    mode's maps after Multiplayer > Connect to WFC Modded, where you
+                    mode's maps after Multiplayer > PC Port online, where you
                     pick the pack first, and a mode with an empty folder isn't offered
                     there. An audio folder in a pack is its music and sounds (see
                     audiopacks below), played while the pack is installed
@@ -127,7 +127,7 @@ Where things are
                     this one (defaultmodpack.zip, ...): put a pack's zip
                     in modpacks/ as it is, no unzipping, and it is the pack of its name.
                     Without any level in those folders Multiplayer is the game's own
-                    menu, with Nintendo Wi-Fi Connection alone.
+                    menu, with Shared online alone.
     audiopacks/     music and sounds in place of the game's own, a folder or a .zip for
                     each pack. F1 > Enhancements > Audio > Audio Mods turns each pack on
                     or off, as many on at once as you like. A file in a pack is a .wav,

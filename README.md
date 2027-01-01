@@ -66,9 +66,9 @@ Every level in a gamemode's folder is in that gamemode's map pool. Want a map in
 A map with different things per gamemode (the golden gun only in Golden Gun, team spawns only in team games) is made the way the game's own are: its geometry once, as `mg_yard.edb` in the pack's folder itself, and a tiny `mt_yard.edb` in each gamemode's folder with that gamemode's spawn points and objects, which loads the geometry. eurochef's `ge new-map` writes exactly that from one glTF scene, straight into a pack. Such a map is in its pack's page once. Anything in the pack's folder itself isn't online at all, it only shows up under Extras > Mods (the ones in the folders are listed there as well, so you can walk around in them alone).
 
 With a level in any of those folders, in any pack, the Multiplayer menu gets two ways to go online:
-- Connect to Nintendo WFC, with the game's own gamemodes and maps
-- Connect to Nintendo WFC > Find Game > Modded, with a picked set of custom maps that are downloaded for you (into `onlinemaps/`) the first time: everyone gets the same ones, whichever modpacks they have
-- Connect to WFC Modded, with yours: you pick a modpack first (Choose Modpack lists the packs that have maps), then Choose Game Mode only lists the gamemodes whose folder in that pack has a level in it, an empty (or missing) folder means the gamemode is gone from the list
+- Shared online, with the game's own gamemodes and maps
+- Shared online > Find Game > Modded, with a picked set of custom maps that are downloaded for you (into `onlinemaps/`) the first time: everyone gets the same ones, whichever modpacks they have
+- PC Port online, with yours: you pick a modpack first (Choose Modpack lists the packs that have maps), then Choose Game Mode only lists the gamemodes whose folder in that pack has a level in it, an empty (or missing) folder means the gamemode is gone from the list
 
 Modded games are kept apart from everyone else's: the game's version number for matchmaking is made from the pack's maps and their files (and every other file of the pack that isn't a level, like a map's geometry, and its custom weapons), so you only find players who picked the exact same pack (the log prints it once you search or host with it, `a network game with modpack ... is version ...`). Got a friend who can't find your lobby? Compare that number.
 

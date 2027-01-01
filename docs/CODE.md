@@ -897,7 +897,7 @@ them with the game's own clip matrix in place of what the game draws in 3D.
 
 ### Find Game > Modded: the online maps (`mods/onlinemaps.cpp`, `mods/modmenu.cpp`, `mods/mods.cpp`)
 
-After Connect to Nintendo WFC, when the server's live patch has `custom_maps.part` (`net_custom_maps()`, by the manifest or its write
+After Shared online, when the server's live patch has `custom_maps.part` (`net_custom_maps()`, by the manifest or its write
 to `80005778`), the online menu's Find Game goes to a page with Vanilla and Modded; without it it's the game's own. Modded is the game's own network
 game with maps everyone has: a console gets the same two items and the same maps from the server's patch, and they play together.
 
@@ -981,7 +981,7 @@ player's place and angles after each update (`net_trace_controller`) and every t
 (`TraceThrown`); `tools/netlab/` runs two hidden instances in one game against a local server
 and compares their logs.
 
-In a network game of Connect to WFC Modded the mouse turns the view itself, joined or hosting
+In a network game of PC Port online the mouse turns the view itself, joined or hosting
 (input.cpp): `net_command_look` puts the frame's turn into the command's +0x2C and +0x28 after
 `ge_command_fill`, `input_copy` (the hook of `ge_input_copy`) takes them out again on whatever
 machine runs the command and `look_apply` turns the player.
@@ -990,8 +990,7 @@ machine runs the command and `look_apply` turns the player.
 player's command carries the frame's time as a byte of whole milliseconds, `SetCommandTime`
 keeps what that cuts off for the next frame's command so the time adds up at any frame rate.
 
-`UpdatePing` (from `net_frame`) keeps this console's ping: in a network game of Connect to WFC
-Modded with Show Ping on, a joined console's is the client's float at +0x138 (the pointer at
+`UpdatePing` (from `net_frame`) keeps this console's ping: in a network game of PC Port online with Show Ping on, a joined console's is the client's float at +0x138 (the pointer at
 `805D5474`; seconds, the connection's smoothed round trip of its reliable messages), eased a
 little. The others' come from the host: `PlayerWrite` (the hook of `ge_player_write`) puts a
 player's ping (`HostPingOf`: the server's player with that controller, its connection's round
